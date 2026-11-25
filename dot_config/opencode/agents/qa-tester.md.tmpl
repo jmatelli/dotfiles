@@ -8,13 +8,34 @@ description: >-
 mode: subagent
 model: claude-agent/sonnet
 permissions:
-  # Deny everything (web, other MCP servers, subagents, Code Mode, paths
-  # outside the project), then allow reading, test files, the check/test
-  # commands and the browser/mobile MCP servers. Running a project's tests
-  # runs its code: this keeps the agent on task, it isn't a sandbox.
+  # Ask for everything (web, other MCP servers like Linear/Resend/Neon,
+  # subagents, Code Mode, paths outside the project, other shell commands,
+  # non-test edits), then allow reading, test files, the check/test
+  # commands and the browser/mobile MCP servers without asking. Hands-on QA
+  # needs DB setup, branch checkouts and scripts now and then: those prompt
+  # the user instead of stopping the agent. Only .env reads are denied.
+  # Running a project's tests runs its code: this keeps the agent on task,
+  # it isn't a sandbox.
   - action: "*"
     resource: "*"
+    effect: ask
+  # Code Mode off: OpenCode then lists the MCP tools directly, each under
+  # its own rule below (asked otherwise), instead of asking for every
+  # execute call.
+  - action: execute
+    resource: "*"
     effect: deny
+  # OpenCode's own tools (sessions, worktrees, MCP resources): not QA's job.
+  - action: opencode_*
+    resource: "*"
+    effect: deny
+  # Harmless, and noise if they asked.
+  - action: skill
+    resource: "*"
+    effect: allow
+  - action: question
+    resource: "*"
+    effect: allow
   - action: read
     resource: "*"
     effect: allow
@@ -79,16 +100,16 @@ permissions:
   - action: edit
     resource: "*/.maestro/*"
     effect: allow
-  # Minus what tools load as config or code whatever its name: dot
+  # Ask again for what tools load as config or code whatever its name: dot
   # directories and files (.git, .github, .claude, .opencode, .env.test…),
   # chezmoi sources, node_modules, the allowlist tests. .maestro comes back
   # only with no other dot component before or after it.
   - action: edit
     resource: ".*"
-    effect: deny
+    effect: ask
   - action: edit
     resource: "*/.*"
-    effect: deny
+    effect: ask
   - action: edit
     resource: ".maestro/*"
     effect: allow
@@ -97,33 +118,38 @@ permissions:
     effect: allow
   - action: edit
     resource: ".*/.maestro/*"
-    effect: deny
+    effect: ask
   - action: edit
     resource: "*/.*/.maestro/*"
-    effect: deny
+    effect: ask
   - action: edit
     resource: "*.maestro/.*"
-    effect: deny
+    effect: ask
   - action: edit
     resource: "*.maestro/*/.*"
-    effect: deny
+    effect: ask
   - action: edit
     resource: "dot_*"
-    effect: deny
+    effect: ask
   - action: edit
     resource: "*/dot_*"
-    effect: deny
+    effect: ask
   - action: edit
     resource: "*_dot_*"
-    effect: deny
+    effect: ask
   - action: edit
     resource: "*node_modules/*"
-    effect: deny
+    effect: ask
   - action: edit
     resource: "tests/agent-allowlist/*"
-    effect: deny
-  # MCP actions are <server>_<tool> (OpenCode keeps - and _). The "*" deny
-  # above also turns Code Mode off, so these tools are listed directly.
+    effect: ask
+  # And for absolute paths, last: outside the project, a test-named file in
+  # another repo or /tmp isn't this project's test.
+  - action: edit
+    resource: "/*"
+    effect: ask
+  # MCP actions are <server>_<tool> (OpenCode keeps - and _). These three
+  # run without asking; other servers' tools (Linear, Resend, Neon…) ask.
   - action: playwright_*
     resource: "*"
     effect: allow
@@ -190,7 +216,47 @@ permissions:
   - action: shell
     resource: "npm run e2e *"
     effect: allow
-  # make: one target, nothing after it (flags and VAR=value change what runs).
+  - action: shell
+    resource: "pnpm lint *"
+    effect: allow
+  - action: shell
+    resource: "pnpm tsc *"
+    effect: allow
+  - action: shell
+    resource: "pnpm typecheck *"
+    effect: allow
+  - action: shell
+    resource: "pnpm test *"
+    effect: allow
+  - action: shell
+    resource: "pnpm test:?*"
+    effect: allow
+  - action: shell
+    resource: "pnpm e2e *"
+    effect: allow
+  - action: shell
+    resource: "pnpm playwright test *"
+    effect: allow
+  - action: shell
+    resource: "pnpm run lint *"
+    effect: allow
+  - action: shell
+    resource: "pnpm run tsc *"
+    effect: allow
+  - action: shell
+    resource: "pnpm run typecheck *"
+    effect: allow
+  - action: shell
+    resource: "pnpm run test *"
+    effect: allow
+  - action: shell
+    resource: "pnpm run test:?*"
+    effect: allow
+  - action: shell
+    resource: "pnpm run e2e *"
+    effect: allow
+  # make: one target, nothing after it (flags and VAR=value change what
+  # runs, so those ask).
   - action: shell
     resource: "make test"
     effect: allow
@@ -202,7 +268,7 @@ permissions:
     effect: allow
   - action: shell
     resource: "make * *"
-    effect: deny
+    effect: ask
   - action: shell
     resource: "go test *"
     effect: allow
@@ -212,187 +278,217 @@ permissions:
   - action: shell
     resource: "maestro test *"
     effect: allow
-  # Minus snapshot/golden updates (-u, -uall, --u, -iu…: for the JS runners
-  # only, git diff -u is fine), flags that run another program, and flags
-  # that rewrite sources or write files anywhere. Then the same denials as
-  # the read-only agents (performance-optimizer.md.tmpl).
+  # Those ask again with snapshot/golden updates (-u, -uall, --u, -iu…: for
+  # the JS runners only, git diff -u is fine), flags that run another
+  # program, and flags that rewrite sources or write files anywhere. Then
+  # the same forms the read-only agents deny (performance-optimizer.md.tmpl).
   - action: shell
     resource: "yarn * -u*"
-    effect: deny
+    effect: ask
   - action: shell
     resource: "yarn * --u"
-    effect: deny
+    effect: ask
   - action: shell
     resource: "yarn * --u *"
-    effect: deny
+    effect: ask
   - action: shell
     resource: "yarn * --u=*"
-    effect: deny
+    effect: ask
   - action: shell
     resource: "yarn * -?u"
-    effect: deny
+    effect: ask
   - action: shell
     resource: "yarn * -?u *"
-    effect: deny
+    effect: ask
   - action: shell
     resource: "npm * -u*"
-    effect: deny
+    effect: ask
   - action: shell
     resource: "npm * --u"
-    effect: deny
+    effect: ask
   - action: shell
     resource: "npm * --u *"
-    effect: deny
+    effect: ask
   - action: shell
     resource: "npm * --u=*"
-    effect: deny
+    effect: ask
   - action: shell
     resource: "npm * -?u"
-    effect: deny
+    effect: ask
   - action: shell
     resource: "npm * -?u *"
-    effect: deny
+    effect: ask
+  - action: shell
+    resource: "pnpm * -u*"
+    effect: ask
+  - action: shell
+    resource: "pnpm * --u"
+    effect: ask
+  - action: shell
+    resource: "pnpm * --u *"
+    effect: ask
+  - action: shell
+    resource: "pnpm * --u=*"
+    effect: ask
+  - action: shell
+    resource: "pnpm * -?u"
+    effect: ask
+  - action: shell
+    resource: "pnpm * -?u *"
+    effect: ask
   - action: shell
     resource: "maestro * -u*"
-    effect: deny
+    effect: ask
   - action: shell
     resource: "go * -u"
-    effect: deny
+    effect: ask
   - action: shell
     resource: "go * -u *"
-    effect: deny
+    effect: ask
   - action: shell
     resource: "*--update*"
-    effect: deny
+    effect: ask
   - action: shell
     resource: "* -update*"
-    effect: deny
+    effect: ask
   - action: shell
     resource: "*-exec*"
-    effect: deny
+    effect: ask
   - action: shell
     resource: "*-toolexec*"
-    effect: deny
+    effect: ask
   - action: shell
     resource: "*-vettool*"
-    effect: deny
+    effect: ask
   - action: shell
     resource: "*--script-shell*"
-    effect: deny
+    effect: ask
+  - action: shell
+    resource: "*--config.*"
+    effect: ask
+  - action: shell
+    resource: "*--node-options*"
+    effect: ask
   - action: shell
     resource: "*--fix*"
-    effect: deny
+    effect: ask
   - action: shell
     resource: "* --write*"
-    effect: deny
+    effect: ask
   - action: shell
     resource: "*--outDir*"
-    effect: deny
+    effect: ask
   - action: shell
     resource: "*--outFile*"
-    effect: deny
+    effect: ask
   - action: shell
     resource: "*--declarationDir*"
-    effect: deny
+    effect: ask
   - action: shell
     resource: "yarn * -b"
-    effect: deny
+    effect: ask
   - action: shell
     resource: "yarn * -b *"
-    effect: deny
+    effect: ask
   - action: shell
     resource: "npm * -b"
-    effect: deny
+    effect: ask
   - action: shell
     resource: "npm * -b *"
-    effect: deny
+    effect: ask
+  - action: shell
+    resource: "pnpm * -b"
+    effect: ask
+  - action: shell
+    resource: "pnpm * -b *"
+    effect: ask
   - action: shell
     resource: "*--build*"
-    effect: deny
+    effect: ask
   - action: shell
     resource: "*--init*"
-    effect: deny
+    effect: ask
   - action: shell
     resource: "go * -o*"
-    effect: deny
+    effect: ask
   - action: shell
     resource: "* -outputdir*"
-    effect: deny
+    effect: ask
   - action: shell
     resource: "* -coverprofile*"
-    effect: deny
+    effect: ask
   - action: shell
     resource: "* -cpuprofile*"
-    effect: deny
+    effect: ask
   - action: shell
     resource: "* -memprofile*"
-    effect: deny
+    effect: ask
   - action: shell
     resource: "* -blockprofile*"
-    effect: deny
+    effect: ask
   - action: shell
     resource: "* -mutexprofile*"
-    effect: deny
+    effect: ask
   - action: shell
     resource: "* -trace*"
-    effect: deny
+    effect: ask
   - action: shell
     resource: "*--output*"
-    effect: deny
+    effect: ask
   - action: shell
     resource: "*--ext-diff*"
-    effect: deny
+    effect: ask
   - action: shell
     resource: "*--textconv*"
-    effect: deny
+    effect: ask
   - action: shell
     resource: "git * -O*"
-    effect: deny
+    effect: ask
   - action: shell
     resource: "*--config-env*"
-    effect: deny
+    effect: ask
   - action: shell
     resource: "*--git-dir*"
-    effect: deny
+    effect: ask
   - action: shell
     resource: "*--work-tree*"
-    effect: deny
+    effect: ask
   - action: shell
     resource: "*--exec-path*"
-    effect: deny
+    effect: ask
   - action: shell
     resource: "*GIT_*"
-    effect: deny
+    effect: ask
   - action: shell
     resource: "*>*"
-    effect: deny
+    effect: ask
   - action: shell
     resource: "*<*"
-    effect: deny
+    effect: ask
   - action: shell
     resource: "*'*"
-    effect: deny
+    effect: ask
   - action: shell
     resource: "*\"*"
-    effect: deny
+    effect: ask
   - action: shell
     resource: "*$*"
-    effect: deny
+    effect: ask
   - action: shell
     resource: "*`*"
-    effect: deny
+    effect: ask
   - action: shell
     resource: "*{*"
-    effect: deny
+    effect: ask
   - action: shell
     resource: "*(*"
-    effect: deny
+    effect: ask
   - action: shell
     resource: "*\\*"
-    effect: deny
+    effect: ask
   - action: shell
     resource: "*\t*"
-    effect: deny
+    effect: ask
 ---
 
 {{ template "qa-tester.md" dict "client" "opencode" }}

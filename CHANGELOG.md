@@ -34,10 +34,14 @@ Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   and drives the running app with Playwright, Chrome DevTools or Maestro.
   Not under dot directories (but `.maestro/`), `.env*` or chezmoi `dot_*`
   sources. Its shell is the new `qa` mode of `agent-shell-allowlist.sh`: git
-  diff/log/show/status plus the check and test commands, no installs, git
-  writes, snapshot updates, `--fix`, or flags that write elsewhere or run a
-  program. Covered by `tests/agent-allowlist/`, which now also checks edit
-  paths and the OpenCode MCP action names.
+  diff/log/show/status plus the check and test commands (yarn, pnpm, npm,
+  make, go, maestro) run without asking. Anything else asks you instead of
+  stopping the agent: other commands, snapshot updates, `--fix`, non-test
+  edits, reads outside the project, and other MCP servers (Linear, Resend,
+  Neon…), which a hands-on QA pass needs for accounts, DB setup and branch
+  checkouts. Only `.env` reads stay denied. Covered by
+  `tests/agent-allowlist/`, which now also checks edit paths, the asks and
+  the OpenCode MCP action names.
 - **Agent allowlist tests in CI**: `tests/agent-allowlist/` runs every
   bypass found so far, per agent, against the Claude Code hook and each
   agent's OpenCode rules, plus malformed input (the hook must block on

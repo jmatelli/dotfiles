@@ -10,7 +10,10 @@
 #   git       git diff / log / show only
 #   security  those, plus the scanners in their fixed forms (see SCANNERS)
 #   qa        git diff / log / show / status, plus the project's lint, type
-#             and test commands (see the qa block)
+#             and test commands (see the qa block). Anything else asks the
+#             user (permissionDecision "ask") instead of blocking: hands-on
+#             QA needs DB setup, branch checkouts and scripts now and then.
+#             Unreadable input still blocks.
 #
 # The command runs in zsh, which expands far more than it looks: quotes,
 # $'…', braces, globs with code in them (*(e:…:)), =(…) substitution, tabs.
@@ -36,6 +39,15 @@ command -v jq >/dev/null || block "jq not found"
 INPUT=$(cat)
 COMMAND=$(printf '%s' "$INPUT" | jq -er '.tool_input.command | strings') || block "unreadable hook input"
 [ -n "$COMMAND" ] || block "empty command"
+
+# From here on, qa asks the user where the other modes block.
+if [ "$MODE" = qa ]; then
+  block() {
+    jq -nc --arg r "qa-tester: $1" \
+      '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "ask", permissionDecisionReason: $r}}'
+    exit 0
+  }
+fi
 
 # Letters, digits, single spaces and . _ / : = @ + ~ , % -
 # Nothing that quotes, expands, globs, chains, redirects or substitutes.
@@ -65,7 +77,7 @@ fi
 if [ "$MODE" = qa ]; then
   [[ "$COMMAND" =~ ^git(\ -C\ [^\ ]+)?\ status(\ |$) ]] && exit 0
   # The project's checks and tests, optionally in a subproject (yarn --cwd,
-  # npm --prefix, make -C, go -C, since cd can't be chained). Running tests
+  # npm --prefix, pnpm --dir / -C, make -C, go -C, since cd can't be chained). Running tests
   # runs the project's code, so this keeps the agent on task (no installs,
   # git writes, rm, curl…); it isn't a sandbox.
   for w in "${WORDS[@]}"; do
@@ -73,7 +85,8 @@ if [ "$MODE" = qa ]; then
       # also --updateSnapshot, --update-snapshots, -uall, --u (= -u to yargs/mri)
       -u* | --u | --u=* | --update*)  # -u* covers go's -update
         block "$w updates snapshots or golden files: report outdated ones instead" ;;
-      -exec | -exec=* | -toolexec* | -vettool* | --script-shell*)
+      # --config.* / --node-options: pnpm settings (script-shell…) by another name.
+      -exec | -exec=* | -toolexec* | -vettool* | --script-shell* | --config.* | --node-options*)
         block "$w runs another program" ;;
       # Rewrite sources (eslint/prettier --fix, tsc emit) or write files anywhere.
       --fix* | --write | --outDir* | --outFile* | --declarationDir* | -b | --build* | --init \
@@ -102,12 +115,15 @@ if [ "$MODE" = qa ]; then
   case "$TOOL" in
     yarn) [ "${1:-}" = --cwd ] && { qa_dir "${2:-}" --cwd; shift 2; } ;;
     npm) [ "${1:-}" = --prefix ] && { qa_dir "${2:-}" --prefix; shift 2; } ;;
+    pnpm) case "${1:-}" in --dir | -C) qa_dir "${2:-}" "$1"; shift 2 ;; esac ;;
     make | go) [ "${1:-}" = -C ] && { qa_dir "${2:-}" -C; shift 2; } ;;
   esac
   SUB=${1:-}
   case "$TOOL" in
     yarn) is_script "$SUB" || { [ "$SUB" = playwright ] && [ "${2:-}" = test ]; } ;;
     npm) [ "$SUB" = test ] || { [ "$SUB" = run ] && is_script "${2:-}"; } ;;
+    pnpm) is_script "$SUB" || { [ "$SUB" = run ] && is_script "${2:-}"; } \
+      || { [ "$SUB" = playwright ] && [ "${2:-}" = test ]; } ;;
     # One target, then only -k / -jN: make's other flags and VAR=value
     # overrides (-f, -e, --eval, SHELL=…) change what runs.
     make) case "$SUB" in test | test-?* | lint) true ;; *) false ;; esac \

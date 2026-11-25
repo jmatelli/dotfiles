@@ -6,7 +6,10 @@ description: >-
   project's lint/type/test commands, writes tests (test files only, never production code), drives
   the web app with Playwright/Chrome DevTools or the mobile app with Maestro, and reports
   reproduced bugs with repro steps. Not a code reviewer: use code-reviewer for that.
-tools: ["Read", "Grep", "Glob", "Bash", "Edit", "Write", "mcp__playwright__*", "mcp__chrome-devtools__*", "mcp__maestro__*"]
+# No tools list: it gets the parent's tools, project MCP servers (Linear,
+# Resend, Neon…) included. The hooks leave the check/test commands, test
+# files, reads and the browser/Maestro tools to the usual permissions, deny
+# .env reads, and ask for everything else, even what settings allow.
 hooks:
   PreToolUse:
     - matcher: "Bash"
@@ -17,6 +20,10 @@ hooks:
       hooks:
         - type: command
           command: "~/.claude/hooks/agent-edit-allowlist.sh"
+    - matcher: "*"
+      hooks:
+        - type: command
+          command: "~/.claude/hooks/agent-tool-allowlist.sh"
 # Scoped to this agent: started when it runs, stopped when it ends.
 mcpServers:
   - playwright:

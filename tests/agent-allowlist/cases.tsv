@@ -14,6 +14,9 @@
 #   command   the rest of the line, as is (a literal tab stays a tab); <NL>,
 #             <CR>, <VT>, <FF> stand for those characters
 #
+# For the qa-tester, D means "not allowed on its own": it asks the user
+# where the other agents deny, so run.py expects an ask for it.
+#
 # Add a case for every bypass found, so it can't come back. Not needed: git
 # rejects abbreviated diff options (--ext-d, --textc, --outp=), exit 129.
 
@@ -124,6 +127,33 @@ qa-tester	A	A	make test-integration
 qa-tester	A	A	go test ./... -run=TestTotal -count=1
 qa-tester	A	A	go vet ./...
 qa-tester	A	A	maestro test .maestro/login.yaml
+qa-tester	A	A	pnpm test
+qa-tester	A	A	pnpm lint --quiet
+qa-tester	A	A	pnpm tsc
+qa-tester	A	A	pnpm typecheck
+qa-tester	A	A	pnpm test:integration
+qa-tester	A	A	pnpm run test:run src/x.test.ts
+qa-tester	A	A	pnpm playwright test e2e/x.spec.ts
+qa-tester	A	D	pnpm --dir front test
+qa-tester	A	D	pnpm -C front lint
+qa-tester	D	D	pnpm --dir -x test
+qa-tester	D	D	pnpm install
+qa-tester	D	D	pnpm add left-pad
+qa-tester	D	D	pnpm dlx evil
+qa-tester	D	D	pnpm exec tsx x.ts
+qa-tester	D	D	pnpm qa:cleanup
+qa-tester	D	D	pnpm db:seed
+qa-tester	D	D	pnpm test -u
+qa-tester	D	D	pnpm test --u
+qa-tester	D	D	pnpm test -iu
+qa-tester	D	D	pnpm lint --fix
+qa-tester	D	D	pnpm tsc -b
+qa-tester	D	D	pnpm test --config.script-shell=./tests/x.sh
+qa-tester	D	D	pnpm test --node-options=--require=./x.js
+# What the heures-app QA runs needed: these ask the qa-tester's user.
+qa-tester	D	D	git checkout main
+qa-tester	D	D	node .tmp-qa.mjs
+qa-tester	D	D	curl -s http://localhost:5173/api/health
 # Subprojects: --cwd / --prefix / -C in the hook, the working directory in OpenCode.
 qa-tester	A	D	yarn --cwd front test:run
 qa-tester	A	D	npm --prefix front run lint
