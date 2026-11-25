@@ -26,7 +26,7 @@
     "solid_foreground": "#0d0e16",
     "ring": "#2ee6ff",
     "selection": "#2e3c64",
-    "working": "#2ee6ff",
+    "working": "#c792ff",
     "blocked": "#ff007c",
     "done": "#9ff26a",
     "idle": "#565f89",
