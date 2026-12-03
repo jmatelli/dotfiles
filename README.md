@@ -234,7 +234,8 @@ This repo gives it a `neon` layout (`dot_config/herdr-app/`):
 | `ctrl-b e` / `g` | Files / Changes panel |
 | `ctrl-b b` | sidebar |
 | `ctrl-b i` | next background |
-| `ctrl-b s` | space picker |
+| `ctrl-b s` | space picker: spaces only, last focused first, back to the pane you left |
+| `ctrl-b w`, `cmd-p` | Go to… palette: every tab, grouped by space |
 
 All keys are in `dot_config/herdr-app/keys.json`.
 

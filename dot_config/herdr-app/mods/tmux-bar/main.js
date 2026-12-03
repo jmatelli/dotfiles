@@ -13,9 +13,23 @@
 // scroll to switch, middle area drags the window.
 import { View, div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { spaces, panes, run, openOverlay, exec, nextCommand, layout } from "herdr";
+import { spaces, panes, run, openOverlay, exec, nextCommand, layout, shared, setShared } from "herdr";
 import { CHECK_MS, nextBackground, slotBackground } from "./backgrounds.js";
 import { goPane } from "./panes.js";
+
+// When each space was last the shown one, in shared "space.focused"
+// (id -> ms): the space picker (neon-space-picker) lists them by it. This bar
+// is always on screen (the sidebar can be hidden, and a hidden mod doesn't
+// render), so it keeps the record. Written only when the shown space isn't
+// already the latest, or a space went away.
+function recordFocus(space) {
+  const ids = new Set(spaces().map((s) => s.id));
+  const seen = shared("space.focused") ?? {};
+  const at = Object.fromEntries(Object.entries(seen).filter(([id]) => ids.has(id)));
+  const latest = Object.entries(at).reduce((a, b) => (!a || b[1] > a[1] ? b : a), null)?.[0];
+  if (space && latest !== space.id) at[space.id] = Date.now();
+  if (Object.keys(at).length !== Object.keys(seen).length || (space && at[space.id] !== seen[space.id])) setShared("space.focused", at);
+}
 
 function find(node, id) {
   if (node?.id === id) return node;
@@ -158,6 +172,7 @@ export default class TmuxBar extends View {
 
   render() {
     const space = spaces().find((s) => s.active);
+    recordFocus(space);
     const shown = (space?.tabs ?? []).filter((t) => !t.settled || t.active);
     const now = new Date();
     const sessionColor = STATE_COLOR[space?.status] ?? C.cyan;

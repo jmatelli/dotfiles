@@ -15,6 +15,10 @@ Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Herdr `neon-space-picker`** (ctrl+b s, was the Go to… palette): one row
+  per space, last focused first, like tmux's choose-session. Enter goes back to
+  the tab and pane you last had focused there. ctrl+b w and cmd+p still open
+  the Go to… palette with every tab.
 - **Herdr `neon-agent-picker`** (cmd+shift+i): a Go to… palette with every
   agent, grouped by space: spaces with a done agent first, then a blocked
   one, then a working one, then idle spaces (sidebar order among equals).
@@ -91,7 +95,7 @@ Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   for N+1 queries, missing indexes, hot-path costs, re-renders and bundle
   size, and says how to measure each fix. Both are read-only and look at the
   current change unless given a path.
-- **Herdr `neon-picker`**: the Go to… palette (cmd+p, ctrl+b s/w, the status
+- **Herdr `neon-picker`**: the Go to… palette (cmd+p, ctrl+b w, the status
   bar's session pill) names a tab nobody named after the program running in
   it, like the tab bar, instead of by its number. A clone of the shipped
   `picker`, so Herdr updates don't overwrite it.
