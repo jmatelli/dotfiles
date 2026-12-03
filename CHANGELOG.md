@@ -41,19 +41,27 @@ Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   endpoint is asked no more often than before.
 - **qa-tester agent** (Sonnet) for OpenCode and Claude Code: runs the
   project's lint/type/test commands, finds untested behavior in the current
-  change, writes the missing tests (test files only, enforced by a new
-  `agent-edit-allowlist.sh` hook in Claude Code and edit rules in OpenCode),
-  and drives the running app with Playwright, Chrome DevTools or Maestro.
-  Not under dot directories (but `.maestro/`), `.env*` or chezmoi `dot_*`
-  sources. Its shell is the new `qa` mode of `agent-shell-allowlist.sh`: git
-  diff/log/show/status plus the check and test commands (yarn, pnpm, npm,
-  make, go, maestro) run without asking. Anything else asks you instead of
-  stopping the agent: other commands, snapshot updates, `--fix`, non-test
-  edits, reads outside the project, and other MCP servers (Linear, Resend,
-  Neon…), which a hands-on QA pass needs for accounts, DB setup and branch
-  checkouts. Only `.env` reads stay denied. Covered by
-  `tests/agent-allowlist/`, which now also checks edit paths, the asks and
-  the OpenCode MCP action names.
+  change, writes the missing tests, and drives the running app with
+  Playwright, Chrome DevTools or Maestro. It runs on its own: nothing asks
+  you. Everything is allowed (starting the app and its database, local
+  migrations, installs, `curl`, snapshot updates, the web, the Linear,
+  Resend and Neon MCP servers) but a deny list, refused without a prompt:
+  git writes (git runs its read verbs only, so write aliases and typos
+  `help.autocorrect` would run are refused too), GitHub writes, deploys and
+  infra changes (package scripts like `npm run deploy` and runners like
+  `npx wrangler deploy` included), rewriting sources (`--fix`, `--write`),
+  edits to anything but test files (and scratch files in the temp folders;
+  not under dot directories but `.maestro/`, `.env*` or chezmoi `dot_*`
+  sources; NotebookEdit too), `rm -r` of `/`, `~`, `.` or `..`, `.env` files
+  and credentials (`~/.ssh`, `~/.aws`, `~/.config/gh`…).
+  In OpenCode, permission rules that allow everything and deny that list
+  (only the Linear, Resend, Neon, browser and Maestro MCP servers are
+  listed, to keep its first prompt within limits). In Claude Code, three
+  hooks that answer allow or deny for every tool instead of the usual
+  permissions: `agent-qa-guard.sh` (shell), `agent-edit-allowlist.sh`
+  (edits) and `agent-tool-allowlist.sh` (the rest). Covered by
+  `tests/agent-allowlist/`, which also checks edit paths and the OpenCode
+  MCP action names.
 - **Agent allowlist tests in CI**: `tests/agent-allowlist/` runs every
   bypass found so far, per agent, against the Claude Code hook and each
   agent's OpenCode rules, plus malformed input (the hook must block on

@@ -8,53 +8,74 @@ description: >-
 mode: subagent
 model: claude-agent/sonnet
 permissions:
-  # Ask for everything (web, other MCP servers like Linear/Resend/Neon,
-  # subagents, Code Mode, paths outside the project, other shell commands,
-  # non-test edits), then allow reading, test files, the check/test
-  # commands and the browser/mobile MCP servers without asking. Hands-on QA
-  # needs DB setup, branch checkouts and scripts now and then: those prompt
-  # the user instead of stopping the agent. Only .env reads are denied.
-  # Running a project's tests runs its code: this keeps the agent on task,
-  # it isn't a sandbox.
+  # It runs on its own: everything is allowed, then the rules below deny what
+  # it must never do (git and GitHub writes, deploys and infra changes,
+  # rewriting sources, non-test edits, .env reads). A denied action is
+  # refused and it carries on without it: nothing asks the user. Same lists
+  # as its Claude Code hooks (dot_claude/hooks/agent-qa-guard.sh,
+  # agent-edit-allowlist.sh, agent-tool-allowlist.sh), checked by
+  # tests/agent-allowlist/run.py. Running a project's tests runs its code:
+  # these rules keep it on task, they aren't a sandbox.
   - action: "*"
     resource: "*"
-    effect: ask
+    effect: allow
   # Code Mode off: OpenCode then lists the MCP tools directly, each under
-  # its own rule below (asked otherwise), instead of asking for every
-  # execute call.
+  # its own rule below, instead of one execute call.
   - action: execute
     resource: "*"
     effect: deny
-  # OpenCode's own tools (sessions, worktrees, MCP resources): not QA's job.
-  - action: opencode_*
+  # Every MCP tool (actions are <server>_<tool>) is denied, which also keeps
+  # it out of the tool list: listing all the servers' tools (Figma, Expo,
+  # GitHub, PostHog…) made the first prompt too long. The servers QA needs
+  # come back below. Also catches OpenCode's own tools (opencode_*) and
+  # generate_image; external_directory, the one built-in action with an
+  # underscore, comes back too.
+  - action: "*_*"
     resource: "*"
     effect: deny
-  # Harmless, and noise if they asked.
-  - action: skill
+  - action: external_directory
     resource: "*"
     effect: allow
-  - action: question
-    resource: "*"
-    effect: allow
+  # .env files (by name: src/config.env.ts is code) and credentials.
   - action: read
-    resource: "*"
-    effect: allow
-  - action: read
-    resource: "*.env"
+    resource: ".env"
     effect: deny
   - action: read
-    resource: "*.env.*"
+    resource: "*/.env"
     effect: deny
   - action: read
-    resource: "*.env.example"
+    resource: ".env.*"
+    effect: deny
+  - action: read
+    resource: "*/.env.*"
+    effect: deny
+  - action: read
+    resource: ".env.example"
     effect: allow
-  - action: glob
+  - action: read
+    resource: "*/.env.example"
+    effect: allow
+  - action: read
+    resource: "~/.ssh/*"
+    effect: deny
+  - action: read
+    resource: "~/.aws/*"
+    effect: deny
+  - action: read
+    resource: "~/.config/gh/*"
+    effect: deny
+  - action: read
+    resource: "~/.password-store/*"
+    effect: deny
+  - action: read
+    resource: "~/.gnupg/*"
+    effect: deny
+  # Edits: test files only (same list as agent-edit-allowlist.sh), and
+  # scratch files in the temp folders. It reports bugs, it doesn't fix
+  # production code.
+  - action: edit
     resource: "*"
-    effect: allow
-  - action: grep
-    resource: "*"
-    effect: allow
-  # Test files only (same list as ~/.claude/hooks/agent-edit-allowlist.sh).
+    effect: deny
   - action: edit
     resource: "*.test.*"
     effect: allow
@@ -100,16 +121,16 @@ permissions:
   - action: edit
     resource: "*/.maestro/*"
     effect: allow
-  # Ask again for what tools load as config or code whatever its name: dot
+  # Denied again: what tools load as config or code whatever its name: dot
   # directories and files (.git, .github, .claude, .opencode, .env.test…),
   # chezmoi sources, node_modules, the allowlist tests. .maestro comes back
   # only with no other dot component before or after it.
   - action: edit
     resource: ".*"
-    effect: ask
+    effect: deny
   - action: edit
     resource: "*/.*"
-    effect: ask
+    effect: deny
   - action: edit
     resource: ".maestro/*"
     effect: allow
@@ -118,377 +139,2492 @@ permissions:
     effect: allow
   - action: edit
     resource: ".*/.maestro/*"
-    effect: ask
+    effect: deny
   - action: edit
     resource: "*/.*/.maestro/*"
-    effect: ask
+    effect: deny
   - action: edit
     resource: "*.maestro/.*"
-    effect: ask
+    effect: deny
   - action: edit
     resource: "*.maestro/*/.*"
-    effect: ask
+    effect: deny
   - action: edit
     resource: "dot_*"
-    effect: ask
+    effect: deny
   - action: edit
     resource: "*/dot_*"
-    effect: ask
+    effect: deny
   - action: edit
     resource: "*_dot_*"
-    effect: ask
+    effect: deny
   - action: edit
     resource: "*node_modules/*"
-    effect: ask
+    effect: deny
   - action: edit
     resource: "tests/agent-allowlist/*"
-    effect: ask
-  # And for absolute paths, last: outside the project, a test-named file in
-  # another repo or /tmp isn't this project's test.
+    effect: deny
+  # Absolute paths, last: outside the project, a test-named file in another
+  # repo isn't this project's test. Scratch files in the temp folders are
+  # fine.
   - action: edit
     resource: "/*"
-    effect: ask
-  # MCP actions are <server>_<tool> (OpenCode keeps - and _). These three
-  # run without asking; other servers' tools (Linear, Resend, Neon…) ask.
-  - action: playwright_*
+    effect: deny
+  - action: edit
+    resource: "/tmp/*"
+    effect: allow
+  - action: edit
+    resource: "/private/tmp/*"
+    effect: allow
+  - action: edit
+    resource: "/var/folders/*"
+    effect: allow
+  - action: edit
+    resource: "/private/var/folders/*"
+    effect: allow
+  # MCP servers QA needs: the issue tracker, inbox and database (any server
+  # named linear…, resend… or neon…, like heures-app's linear-heures), and
+  # the browser and mobile ones.
+  - action: "linear*_*"
     resource: "*"
     effect: allow
-  - action: chrome-devtools_*
+  - action: "resend*_*"
     resource: "*"
     effect: allow
-  - action: maestro_*
+  - action: "neon*_*"
     resource: "*"
     effect: allow
-  # git, as for the read-only agents, plus git status. "git diff *", not
-  # "git diff*", which would also allow git difftool -x <program>.
+  - action: "Neon*_*"
+    resource: "*"
+    effect: allow
+  - action: "playwright_*"
+    resource: "*"
+    effect: allow
+  - action: "chrome-devtools_*"
+    resource: "*"
+    effect: allow
+  - action: "maestro_*"
+    resource: "*"
+    effect: allow
+  # Shell: everything, but the denies below. OpenCode checks each part of a
+  # compound command on its own, so each pattern starts at the command.
+  - action: shell
+    resource: "*"
+    effect: allow
+  # git: read verbs only (and ~/.gitconfig's read aliases); any other verb
+  # is a write, an alias of one (p, pf, ci, rh…) or a typo help.autocorrect
+  # would run. Also with -C dir / -c key=value / --no-pager before the verb.
+  # Then the write forms of the read verbs.
+  - action: shell
+    resource: "git *"
+    effect: deny
+  - action: shell
+    resource: "git status *"
+    effect: allow
+  - action: shell
+    resource: "git -C * status *"
+    effect: allow
+  - action: shell
+    resource: "git -c * status *"
+    effect: allow
+  - action: shell
+    resource: "git --no-pager status *"
+    effect: allow
+  - action: shell
+    resource: "git st *"
+    effect: allow
+  - action: shell
+    resource: "git -C * st *"
+    effect: allow
+  - action: shell
+    resource: "git -c * st *"
+    effect: allow
+  - action: shell
+    resource: "git --no-pager st *"
+    effect: allow
   - action: shell
     resource: "git diff *"
+    effect: allow
+  - action: shell
+    resource: "git -C * diff *"
+    effect: allow
+  - action: shell
+    resource: "git -c * diff *"
+    effect: allow
+  - action: shell
+    resource: "git --no-pager diff *"
+    effect: allow
+  - action: shell
+    resource: "git df *"
+    effect: allow
+  - action: shell
+    resource: "git -C * df *"
+    effect: allow
+  - action: shell
+    resource: "git -c * df *"
+    effect: allow
+  - action: shell
+    resource: "git --no-pager df *"
+    effect: allow
+  - action: shell
+    resource: "git dc *"
+    effect: allow
+  - action: shell
+    resource: "git -C * dc *"
+    effect: allow
+  - action: shell
+    resource: "git -c * dc *"
+    effect: allow
+  - action: shell
+    resource: "git --no-pager dc *"
     effect: allow
   - action: shell
     resource: "git log *"
     effect: allow
   - action: shell
+    resource: "git -C * log *"
+    effect: allow
+  - action: shell
+    resource: "git -c * log *"
+    effect: allow
+  - action: shell
+    resource: "git --no-pager log *"
+    effect: allow
+  - action: shell
     resource: "git show *"
     effect: allow
   - action: shell
-    resource: "git status *"
-    effect: allow
-  # The project's checks and tests (run from the subproject's directory).
-  - action: shell
-    resource: "yarn lint *"
+    resource: "git -C * show *"
     effect: allow
   - action: shell
-    resource: "yarn tsc *"
+    resource: "git -c * show *"
     effect: allow
   - action: shell
-    resource: "yarn typecheck *"
+    resource: "git --no-pager show *"
     effect: allow
   - action: shell
-    resource: "yarn test *"
+    resource: "git fetch *"
     effect: allow
   - action: shell
-    resource: "yarn test:?*"
+    resource: "git -C * fetch *"
     effect: allow
   - action: shell
-    resource: "yarn e2e *"
+    resource: "git -c * fetch *"
     effect: allow
   - action: shell
-    resource: "yarn playwright test *"
+    resource: "git --no-pager fetch *"
     effect: allow
   - action: shell
-    resource: "npm test *"
+    resource: "git checkout *"
     effect: allow
   - action: shell
-    resource: "npm run lint *"
+    resource: "git -C * checkout *"
     effect: allow
   - action: shell
-    resource: "npm run tsc *"
+    resource: "git -c * checkout *"
     effect: allow
   - action: shell
-    resource: "npm run typecheck *"
+    resource: "git --no-pager checkout *"
     effect: allow
   - action: shell
-    resource: "npm run test *"
+    resource: "git co *"
     effect: allow
   - action: shell
-    resource: "npm run test:?*"
+    resource: "git -C * co *"
     effect: allow
   - action: shell
-    resource: "npm run e2e *"
+    resource: "git -c * co *"
     effect: allow
   - action: shell
-    resource: "pnpm lint *"
+    resource: "git --no-pager co *"
     effect: allow
   - action: shell
-    resource: "pnpm tsc *"
+    resource: "git switch *"
     effect: allow
   - action: shell
-    resource: "pnpm typecheck *"
+    resource: "git -C * switch *"
     effect: allow
   - action: shell
-    resource: "pnpm test *"
+    resource: "git -c * switch *"
     effect: allow
   - action: shell
-    resource: "pnpm test:?*"
+    resource: "git --no-pager switch *"
     effect: allow
   - action: shell
-    resource: "pnpm e2e *"
+    resource: "git branch *"
     effect: allow
   - action: shell
-    resource: "pnpm playwright test *"
+    resource: "git -C * branch *"
     effect: allow
   - action: shell
-    resource: "pnpm run lint *"
+    resource: "git -c * branch *"
     effect: allow
   - action: shell
-    resource: "pnpm run tsc *"
+    resource: "git --no-pager branch *"
     effect: allow
   - action: shell
-    resource: "pnpm run typecheck *"
+    resource: "git br *"
     effect: allow
   - action: shell
-    resource: "pnpm run test *"
+    resource: "git -C * br *"
     effect: allow
   - action: shell
-    resource: "pnpm run test:?*"
+    resource: "git -c * br *"
     effect: allow
   - action: shell
-    resource: "pnpm run e2e *"
-    effect: allow
-  # make: one target, nothing after it (flags and VAR=value change what
-  # runs, so those ask).
-  - action: shell
-    resource: "make test"
+    resource: "git --no-pager br *"
     effect: allow
   - action: shell
-    resource: "make test-?*"
+    resource: "git worktree *"
     effect: allow
   - action: shell
-    resource: "make lint"
+    resource: "git -C * worktree *"
     effect: allow
   - action: shell
-    resource: "make * *"
-    effect: ask
-  - action: shell
-    resource: "go test *"
+    resource: "git -c * worktree *"
     effect: allow
   - action: shell
-    resource: "go vet *"
+    resource: "git --no-pager worktree *"
     effect: allow
   - action: shell
-    resource: "maestro test *"
+    resource: "git stash *"
     effect: allow
-  # Those ask again with snapshot/golden updates (-u, -uall, --u, -iu…: for
-  # the JS runners only, git diff -u is fine), flags that run another
-  # program, and flags that rewrite sources or write files anywhere. Then
-  # the same forms the read-only agents deny (performance-optimizer.md.tmpl).
   - action: shell
-    resource: "yarn * -u*"
-    effect: ask
+    resource: "git -C * stash *"
+    effect: allow
   - action: shell
-    resource: "yarn * --u"
-    effect: ask
+    resource: "git -c * stash *"
+    effect: allow
   - action: shell
-    resource: "yarn * --u *"
-    effect: ask
+    resource: "git --no-pager stash *"
+    effect: allow
   - action: shell
-    resource: "yarn * --u=*"
-    effect: ask
+    resource: "git sl *"
+    effect: allow
   - action: shell
-    resource: "yarn * -?u"
-    effect: ask
+    resource: "git -C * sl *"
+    effect: allow
   - action: shell
-    resource: "yarn * -?u *"
-    effect: ask
+    resource: "git -c * sl *"
+    effect: allow
   - action: shell
-    resource: "npm * -u*"
-    effect: ask
+    resource: "git --no-pager sl *"
+    effect: allow
   - action: shell
-    resource: "npm * --u"
-    effect: ask
+    resource: "git remote *"
+    effect: allow
   - action: shell
-    resource: "npm * --u *"
-    effect: ask
+    resource: "git -C * remote *"
+    effect: allow
   - action: shell
-    resource: "npm * --u=*"
-    effect: ask
+    resource: "git -c * remote *"
+    effect: allow
   - action: shell
-    resource: "npm * -?u"
-    effect: ask
+    resource: "git --no-pager remote *"
+    effect: allow
   - action: shell
-    resource: "npm * -?u *"
-    effect: ask
+    resource: "git config *"
+    effect: allow
   - action: shell
-    resource: "pnpm * -u*"
-    effect: ask
+    resource: "git -C * config *"
+    effect: allow
   - action: shell
-    resource: "pnpm * --u"
-    effect: ask
+    resource: "git -c * config *"
+    effect: allow
   - action: shell
-    resource: "pnpm * --u *"
-    effect: ask
+    resource: "git --no-pager config *"
+    effect: allow
   - action: shell
-    resource: "pnpm * --u=*"
-    effect: ask
+    resource: "git rev-parse *"
+    effect: allow
   - action: shell
-    resource: "pnpm * -?u"
-    effect: ask
+    resource: "git -C * rev-parse *"
+    effect: allow
   - action: shell
-    resource: "pnpm * -?u *"
-    effect: ask
+    resource: "git -c * rev-parse *"
+    effect: allow
   - action: shell
-    resource: "maestro * -u*"
-    effect: ask
+    resource: "git --no-pager rev-parse *"
+    effect: allow
   - action: shell
-    resource: "go * -u"
-    effect: ask
+    resource: "git rev-list *"
+    effect: allow
   - action: shell
-    resource: "go * -u *"
-    effect: ask
+    resource: "git -C * rev-list *"
+    effect: allow
   - action: shell
-    resource: "*--update*"
-    effect: ask
+    resource: "git -c * rev-list *"
+    effect: allow
   - action: shell
-    resource: "* -update*"
-    effect: ask
+    resource: "git --no-pager rev-list *"
+    effect: allow
   - action: shell
-    resource: "*-exec*"
-    effect: ask
+    resource: "git ls-files *"
+    effect: allow
   - action: shell
-    resource: "*-toolexec*"
-    effect: ask
+    resource: "git -C * ls-files *"
+    effect: allow
   - action: shell
-    resource: "*-vettool*"
-    effect: ask
+    resource: "git -c * ls-files *"
+    effect: allow
   - action: shell
-    resource: "*--script-shell*"
-    effect: ask
+    resource: "git --no-pager ls-files *"
+    effect: allow
   - action: shell
-    resource: "*--config.*"
-    effect: ask
+    resource: "git ls-tree *"
+    effect: allow
   - action: shell
-    resource: "*--node-options*"
-    effect: ask
+    resource: "git -C * ls-tree *"
+    effect: allow
   - action: shell
-    resource: "*--fix*"
-    effect: ask
+    resource: "git -c * ls-tree *"
+    effect: allow
   - action: shell
-    resource: "* --write*"
-    effect: ask
+    resource: "git --no-pager ls-tree *"
+    effect: allow
   - action: shell
-    resource: "*--outDir*"
-    effect: ask
+    resource: "git ls-remote *"
+    effect: allow
   - action: shell
-    resource: "*--outFile*"
-    effect: ask
+    resource: "git -C * ls-remote *"
+    effect: allow
   - action: shell
-    resource: "*--declarationDir*"
-    effect: ask
+    resource: "git -c * ls-remote *"
+    effect: allow
   - action: shell
-    resource: "yarn * -b"
-    effect: ask
+    resource: "git --no-pager ls-remote *"
+    effect: allow
   - action: shell
-    resource: "yarn * -b *"
-    effect: ask
+    resource: "git blame *"
+    effect: allow
   - action: shell
-    resource: "npm * -b"
-    effect: ask
+    resource: "git -C * blame *"
+    effect: allow
   - action: shell
-    resource: "npm * -b *"
-    effect: ask
+    resource: "git -c * blame *"
+    effect: allow
   - action: shell
-    resource: "pnpm * -b"
-    effect: ask
+    resource: "git --no-pager blame *"
+    effect: allow
   - action: shell
-    resource: "pnpm * -b *"
-    effect: ask
+    resource: "git grep *"
+    effect: allow
   - action: shell
-    resource: "*--build*"
-    effect: ask
+    resource: "git -C * grep *"
+    effect: allow
   - action: shell
-    resource: "*--init*"
-    effect: ask
+    resource: "git -c * grep *"
+    effect: allow
   - action: shell
-    resource: "go * -o*"
-    effect: ask
+    resource: "git --no-pager grep *"
+    effect: allow
   - action: shell
-    resource: "* -outputdir*"
-    effect: ask
+    resource: "git describe *"
+    effect: allow
   - action: shell
-    resource: "* -coverprofile*"
-    effect: ask
+    resource: "git -C * describe *"
+    effect: allow
   - action: shell
-    resource: "* -cpuprofile*"
-    effect: ask
+    resource: "git -c * describe *"
+    effect: allow
   - action: shell
-    resource: "* -memprofile*"
-    effect: ask
+    resource: "git --no-pager describe *"
+    effect: allow
   - action: shell
-    resource: "* -blockprofile*"
-    effect: ask
+    resource: "git merge-base *"
+    effect: allow
   - action: shell
-    resource: "* -mutexprofile*"
-    effect: ask
+    resource: "git -C * merge-base *"
+    effect: allow
   - action: shell
-    resource: "* -trace*"
-    effect: ask
+    resource: "git -c * merge-base *"
+    effect: allow
   - action: shell
-    resource: "*--output*"
-    effect: ask
+    resource: "git --no-pager merge-base *"
+    effect: allow
   - action: shell
-    resource: "*--ext-diff*"
-    effect: ask
+    resource: "git shortlog *"
+    effect: allow
   - action: shell
-    resource: "*--textconv*"
-    effect: ask
+    resource: "git -C * shortlog *"
+    effect: allow
   - action: shell
-    resource: "git * -O*"
-    effect: ask
+    resource: "git -c * shortlog *"
+    effect: allow
   - action: shell
-    resource: "*--config-env*"
-    effect: ask
+    resource: "git --no-pager shortlog *"
+    effect: allow
   - action: shell
-    resource: "*--git-dir*"
-    effect: ask
+    resource: "git cat-file *"
+    effect: allow
   - action: shell
-    resource: "*--work-tree*"
-    effect: ask
+    resource: "git -C * cat-file *"
+    effect: allow
   - action: shell
-    resource: "*--exec-path*"
-    effect: ask
+    resource: "git -c * cat-file *"
+    effect: allow
   - action: shell
-    resource: "*GIT_*"
-    effect: ask
+    resource: "git --no-pager cat-file *"
+    effect: allow
   - action: shell
-    resource: "*>*"
-    effect: ask
+    resource: "git for-each-ref *"
+    effect: allow
   - action: shell
-    resource: "*<*"
-    effect: ask
+    resource: "git -C * for-each-ref *"
+    effect: allow
   - action: shell
-    resource: "*'*"
-    effect: ask
+    resource: "git -c * for-each-ref *"
+    effect: allow
   - action: shell
-    resource: "*\"*"
-    effect: ask
+    resource: "git --no-pager for-each-ref *"
+    effect: allow
   - action: shell
-    resource: "*$*"
-    effect: ask
+    resource: "git show-ref *"
+    effect: allow
   - action: shell
-    resource: "*`*"
-    effect: ask
+    resource: "git -C * show-ref *"
+    effect: allow
   - action: shell
-    resource: "*{*"
-    effect: ask
+    resource: "git -c * show-ref *"
+    effect: allow
   - action: shell
-    resource: "*(*"
-    effect: ask
+    resource: "git --no-pager show-ref *"
+    effect: allow
   - action: shell
-    resource: "*\\*"
-    effect: ask
+    resource: "git symbolic-ref *"
+    effect: allow
   - action: shell
-    resource: "*\t*"
-    effect: ask
+    resource: "git -C * symbolic-ref *"
+    effect: allow
+  - action: shell
+    resource: "git -c * symbolic-ref *"
+    effect: allow
+  - action: shell
+    resource: "git --no-pager symbolic-ref *"
+    effect: allow
+  - action: shell
+    resource: "git reflog *"
+    effect: allow
+  - action: shell
+    resource: "git -C * reflog *"
+    effect: allow
+  - action: shell
+    resource: "git -c * reflog *"
+    effect: allow
+  - action: shell
+    resource: "git --no-pager reflog *"
+    effect: allow
+  - action: shell
+    resource: "git name-rev *"
+    effect: allow
+  - action: shell
+    resource: "git -C * name-rev *"
+    effect: allow
+  - action: shell
+    resource: "git -c * name-rev *"
+    effect: allow
+  - action: shell
+    resource: "git --no-pager name-rev *"
+    effect: allow
+  - action: shell
+    resource: "git range-diff *"
+    effect: allow
+  - action: shell
+    resource: "git -C * range-diff *"
+    effect: allow
+  - action: shell
+    resource: "git -c * range-diff *"
+    effect: allow
+  - action: shell
+    resource: "git --no-pager range-diff *"
+    effect: allow
+  - action: shell
+    resource: "git bisect *"
+    effect: allow
+  - action: shell
+    resource: "git -C * bisect *"
+    effect: allow
+  - action: shell
+    resource: "git -c * bisect *"
+    effect: allow
+  - action: shell
+    resource: "git --no-pager bisect *"
+    effect: allow
+  - action: shell
+    resource: "git check-ignore *"
+    effect: allow
+  - action: shell
+    resource: "git -C * check-ignore *"
+    effect: allow
+  - action: shell
+    resource: "git -c * check-ignore *"
+    effect: allow
+  - action: shell
+    resource: "git --no-pager check-ignore *"
+    effect: allow
+  - action: shell
+    resource: "git check-attr *"
+    effect: allow
+  - action: shell
+    resource: "git -C * check-attr *"
+    effect: allow
+  - action: shell
+    resource: "git -c * check-attr *"
+    effect: allow
+  - action: shell
+    resource: "git --no-pager check-attr *"
+    effect: allow
+  - action: shell
+    resource: "git count-objects *"
+    effect: allow
+  - action: shell
+    resource: "git -C * count-objects *"
+    effect: allow
+  - action: shell
+    resource: "git -c * count-objects *"
+    effect: allow
+  - action: shell
+    resource: "git --no-pager count-objects *"
+    effect: allow
+  - action: shell
+    resource: "git var *"
+    effect: allow
+  - action: shell
+    resource: "git -C * var *"
+    effect: allow
+  - action: shell
+    resource: "git -c * var *"
+    effect: allow
+  - action: shell
+    resource: "git --no-pager var *"
+    effect: allow
+  - action: shell
+    resource: "git version *"
+    effect: allow
+  - action: shell
+    resource: "git -C * version *"
+    effect: allow
+  - action: shell
+    resource: "git -c * version *"
+    effect: allow
+  - action: shell
+    resource: "git --no-pager version *"
+    effect: allow
+  - action: shell
+    resource: "git help *"
+    effect: allow
+  - action: shell
+    resource: "git -C * help *"
+    effect: allow
+  - action: shell
+    resource: "git -c * help *"
+    effect: allow
+  - action: shell
+    resource: "git --no-pager help *"
+    effect: allow
+  - action: shell
+    resource: "git whatchanged *"
+    effect: allow
+  - action: shell
+    resource: "git -C * whatchanged *"
+    effect: allow
+  - action: shell
+    resource: "git -c * whatchanged *"
+    effect: allow
+  - action: shell
+    resource: "git --no-pager whatchanged *"
+    effect: allow
+  - action: shell
+    resource: "git submodule *"
+    effect: allow
+  - action: shell
+    resource: "git -C * submodule *"
+    effect: allow
+  - action: shell
+    resource: "git -c * submodule *"
+    effect: allow
+  - action: shell
+    resource: "git --no-pager submodule *"
+    effect: allow
+  - action: shell
+    resource: "git lfs *"
+    effect: allow
+  - action: shell
+    resource: "git -C * lfs *"
+    effect: allow
+  - action: shell
+    resource: "git -c * lfs *"
+    effect: allow
+  - action: shell
+    resource: "git --no-pager lfs *"
+    effect: allow
+  - action: shell
+    resource: "git notes *"
+    effect: allow
+  - action: shell
+    resource: "git -C * notes *"
+    effect: allow
+  - action: shell
+    resource: "git -c * notes *"
+    effect: allow
+  - action: shell
+    resource: "git --no-pager notes *"
+    effect: allow
+  - action: shell
+    resource: "git checkout ."
+    effect: deny
+  - action: shell
+    resource: "git checkout . *"
+    effect: deny
+  - action: shell
+    resource: "git checkout ./*"
+    effect: deny
+  - action: shell
+    resource: "git checkout -- *"
+    effect: deny
+  - action: shell
+    resource: "git checkout * -- *"
+    effect: deny
+  - action: shell
+    resource: "git checkout -f*"
+    effect: deny
+  - action: shell
+    resource: "git checkout * -f*"
+    effect: deny
+  - action: shell
+    resource: "git checkout --force*"
+    effect: deny
+  - action: shell
+    resource: "git checkout * --force*"
+    effect: deny
+  - action: shell
+    resource: "git checkout -p*"
+    effect: deny
+  - action: shell
+    resource: "git checkout --patch*"
+    effect: deny
+  - action: shell
+    resource: "git -C * checkout * -- *"
+    effect: deny
+  - action: shell
+    resource: "git -C * checkout -- *"
+    effect: deny
+  - action: shell
+    resource: "git -C * checkout .*"
+    effect: deny
+  - action: shell
+    resource: "git co ."
+    effect: deny
+  - action: shell
+    resource: "git co . *"
+    effect: deny
+  - action: shell
+    resource: "git co ./*"
+    effect: deny
+  - action: shell
+    resource: "git co -- *"
+    effect: deny
+  - action: shell
+    resource: "git co * -- *"
+    effect: deny
+  - action: shell
+    resource: "git co -f*"
+    effect: deny
+  - action: shell
+    resource: "git co * -f*"
+    effect: deny
+  - action: shell
+    resource: "git co --force*"
+    effect: deny
+  - action: shell
+    resource: "git co * --force*"
+    effect: deny
+  - action: shell
+    resource: "git co -p*"
+    effect: deny
+  - action: shell
+    resource: "git co --patch*"
+    effect: deny
+  - action: shell
+    resource: "git -C * co * -- *"
+    effect: deny
+  - action: shell
+    resource: "git -C * co -- *"
+    effect: deny
+  - action: shell
+    resource: "git -C * co .*"
+    effect: deny
+  - action: shell
+    resource: "git stash"
+    effect: deny
+  - action: shell
+    resource: "git stash *"
+    effect: deny
+  - action: shell
+    resource: "git -C * stash"
+    effect: deny
+  - action: shell
+    resource: "git -C * stash *"
+    effect: deny
+  - action: shell
+    resource: "git stash list*"
+    effect: allow
+  - action: shell
+    resource: "git stash show*"
+    effect: allow
+  - action: shell
+    resource: "git -C * stash list*"
+    effect: allow
+  - action: shell
+    resource: "git -C * stash show*"
+    effect: allow
+  - action: shell
+    resource: "git branch -d*"
+    effect: deny
+  - action: shell
+    resource: "git branch -D*"
+    effect: deny
+  - action: shell
+    resource: "git branch -m*"
+    effect: deny
+  - action: shell
+    resource: "git branch -M*"
+    effect: deny
+  - action: shell
+    resource: "git branch -c*"
+    effect: deny
+  - action: shell
+    resource: "git branch -C*"
+    effect: deny
+  - action: shell
+    resource: "git branch -f*"
+    effect: deny
+  - action: shell
+    resource: "git branch -u*"
+    effect: deny
+  - action: shell
+    resource: "git branch --delete*"
+    effect: deny
+  - action: shell
+    resource: "git branch --move*"
+    effect: deny
+  - action: shell
+    resource: "git branch --copy*"
+    effect: deny
+  - action: shell
+    resource: "git branch --force*"
+    effect: deny
+  - action: shell
+    resource: "git branch --set-upstream-to*"
+    effect: deny
+  - action: shell
+    resource: "git branch * -d*"
+    effect: deny
+  - action: shell
+    resource: "git branch * -D*"
+    effect: deny
+  - action: shell
+    resource: "git branch * --delete*"
+    effect: deny
+  - action: shell
+    resource: "git br *-d*"
+    effect: deny
+  - action: shell
+    resource: "git br *-D*"
+    effect: deny
+  - action: shell
+    resource: "git br *-m*"
+    effect: deny
+  - action: shell
+    resource: "git -C * branch -d*"
+    effect: deny
+  - action: shell
+    resource: "git -C * branch -D*"
+    effect: deny
+  - action: shell
+    resource: "git -C * branch --delete*"
+    effect: deny
+  - action: shell
+    resource: "git worktree remove*"
+    effect: deny
+  - action: shell
+    resource: "git worktree prune*"
+    effect: deny
+  - action: shell
+    resource: "git worktree move*"
+    effect: deny
+  - action: shell
+    resource: "git worktree lock*"
+    effect: deny
+  - action: shell
+    resource: "git worktree unlock*"
+    effect: deny
+  - action: shell
+    resource: "git worktree repair*"
+    effect: deny
+  - action: shell
+    resource: "git -C * worktree remove*"
+    effect: deny
+  - action: shell
+    resource: "git -C * worktree prune*"
+    effect: deny
+  - action: shell
+    resource: "git remote add*"
+    effect: deny
+  - action: shell
+    resource: "git remote remove*"
+    effect: deny
+  - action: shell
+    resource: "git remote rm*"
+    effect: deny
+  - action: shell
+    resource: "git remote rename*"
+    effect: deny
+  - action: shell
+    resource: "git remote set-*"
+    effect: deny
+  - action: shell
+    resource: "git remote prune*"
+    effect: deny
+  - action: shell
+    resource: "git remote update*"
+    effect: deny
+  - action: shell
+    resource: "git reflog expire*"
+    effect: deny
+  - action: shell
+    resource: "git reflog delete*"
+    effect: deny
+  - action: shell
+    resource: "git notes add*"
+    effect: deny
+  - action: shell
+    resource: "git notes append*"
+    effect: deny
+  - action: shell
+    resource: "git notes copy*"
+    effect: deny
+  - action: shell
+    resource: "git notes edit*"
+    effect: deny
+  - action: shell
+    resource: "git notes merge*"
+    effect: deny
+  - action: shell
+    resource: "git notes remove*"
+    effect: deny
+  - action: shell
+    resource: "git notes prune*"
+    effect: deny
+  - action: shell
+    resource: "git submodule add*"
+    effect: deny
+  - action: shell
+    resource: "git submodule update*"
+    effect: deny
+  - action: shell
+    resource: "git submodule deinit*"
+    effect: deny
+  - action: shell
+    resource: "git submodule sync*"
+    effect: deny
+  - action: shell
+    resource: "git submodule set-*"
+    effect: deny
+  - action: shell
+    resource: "git lfs push*"
+    effect: deny
+  - action: shell
+    resource: "git lfs lock*"
+    effect: deny
+  - action: shell
+    resource: "git lfs unlock*"
+    effect: deny
+  - action: shell
+    resource: "git lfs migrate*"
+    effect: deny
+  - action: shell
+    resource: "git lfs prune*"
+    effect: deny
+  - action: shell
+    resource: "git config ?* ?*"
+    effect: deny
+  - action: shell
+    resource: "git config *--global*"
+    effect: deny
+  - action: shell
+    resource: "git config *--system*"
+    effect: deny
+  - action: shell
+    resource: "git config *--unset*"
+    effect: deny
+  - action: shell
+    resource: "git config *--add*"
+    effect: deny
+  - action: shell
+    resource: "git config *--replace-all*"
+    effect: deny
+  - action: shell
+    resource: "git config *-section*"
+    effect: deny
+  - action: shell
+    resource: "git config *--edit*"
+    effect: deny
+  - action: shell
+    resource: "git config --get *"
+    effect: allow
+  - action: shell
+    resource: "git config --get-all *"
+    effect: allow
+  - action: shell
+    resource: "git config --get-regexp *"
+    effect: allow
+  - action: shell
+    resource: "git config --list*"
+    effect: allow
+  - action: shell
+    resource: "git config -l*"
+    effect: allow
+  - action: shell
+    resource: "git config --show-*"
+    effect: allow
+  # GitHub writes (gh pr checkout / view / diff and gh issue view stay), and
+  # gh api but GET and GraphQL reads with an inline query.
+  - action: shell
+    resource: "gh pr merge*"
+    effect: deny
+  - action: shell
+    resource: "gh pr -* merge*"
+    effect: deny
+  - action: shell
+    resource: "gh pr close*"
+    effect: deny
+  - action: shell
+    resource: "gh pr -* close*"
+    effect: deny
+  - action: shell
+    resource: "gh pr create*"
+    effect: deny
+  - action: shell
+    resource: "gh pr -* create*"
+    effect: deny
+  - action: shell
+    resource: "gh pr edit*"
+    effect: deny
+  - action: shell
+    resource: "gh pr -* edit*"
+    effect: deny
+  - action: shell
+    resource: "gh pr comment*"
+    effect: deny
+  - action: shell
+    resource: "gh pr -* comment*"
+    effect: deny
+  - action: shell
+    resource: "gh pr review*"
+    effect: deny
+  - action: shell
+    resource: "gh pr -* review*"
+    effect: deny
+  - action: shell
+    resource: "gh pr reopen*"
+    effect: deny
+  - action: shell
+    resource: "gh pr -* reopen*"
+    effect: deny
+  - action: shell
+    resource: "gh pr delete*"
+    effect: deny
+  - action: shell
+    resource: "gh pr -* delete*"
+    effect: deny
+  - action: shell
+    resource: "gh pr transfer*"
+    effect: deny
+  - action: shell
+    resource: "gh pr -* transfer*"
+    effect: deny
+  - action: shell
+    resource: "gh pr lock*"
+    effect: deny
+  - action: shell
+    resource: "gh pr -* lock*"
+    effect: deny
+  - action: shell
+    resource: "gh pr unlock*"
+    effect: deny
+  - action: shell
+    resource: "gh pr -* unlock*"
+    effect: deny
+  - action: shell
+    resource: "gh pr pin*"
+    effect: deny
+  - action: shell
+    resource: "gh pr -* pin*"
+    effect: deny
+  - action: shell
+    resource: "gh pr unpin*"
+    effect: deny
+  - action: shell
+    resource: "gh pr -* unpin*"
+    effect: deny
+  - action: shell
+    resource: "gh pr ready*"
+    effect: deny
+  - action: shell
+    resource: "gh pr -* ready*"
+    effect: deny
+  - action: shell
+    resource: "gh pr develop*"
+    effect: deny
+  - action: shell
+    resource: "gh pr -* develop*"
+    effect: deny
+  - action: shell
+    resource: "gh pr update-branch*"
+    effect: deny
+  - action: shell
+    resource: "gh pr -* update-branch*"
+    effect: deny
+  - action: shell
+    resource: "gh pr revert*"
+    effect: deny
+  - action: shell
+    resource: "gh pr -* revert*"
+    effect: deny
+  - action: shell
+    resource: "gh issue merge*"
+    effect: deny
+  - action: shell
+    resource: "gh issue -* merge*"
+    effect: deny
+  - action: shell
+    resource: "gh issue close*"
+    effect: deny
+  - action: shell
+    resource: "gh issue -* close*"
+    effect: deny
+  - action: shell
+    resource: "gh issue create*"
+    effect: deny
+  - action: shell
+    resource: "gh issue -* create*"
+    effect: deny
+  - action: shell
+    resource: "gh issue edit*"
+    effect: deny
+  - action: shell
+    resource: "gh issue -* edit*"
+    effect: deny
+  - action: shell
+    resource: "gh issue comment*"
+    effect: deny
+  - action: shell
+    resource: "gh issue -* comment*"
+    effect: deny
+  - action: shell
+    resource: "gh issue review*"
+    effect: deny
+  - action: shell
+    resource: "gh issue -* review*"
+    effect: deny
+  - action: shell
+    resource: "gh issue reopen*"
+    effect: deny
+  - action: shell
+    resource: "gh issue -* reopen*"
+    effect: deny
+  - action: shell
+    resource: "gh issue delete*"
+    effect: deny
+  - action: shell
+    resource: "gh issue -* delete*"
+    effect: deny
+  - action: shell
+    resource: "gh issue transfer*"
+    effect: deny
+  - action: shell
+    resource: "gh issue -* transfer*"
+    effect: deny
+  - action: shell
+    resource: "gh issue lock*"
+    effect: deny
+  - action: shell
+    resource: "gh issue -* lock*"
+    effect: deny
+  - action: shell
+    resource: "gh issue unlock*"
+    effect: deny
+  - action: shell
+    resource: "gh issue -* unlock*"
+    effect: deny
+  - action: shell
+    resource: "gh issue pin*"
+    effect: deny
+  - action: shell
+    resource: "gh issue -* pin*"
+    effect: deny
+  - action: shell
+    resource: "gh issue unpin*"
+    effect: deny
+  - action: shell
+    resource: "gh issue -* unpin*"
+    effect: deny
+  - action: shell
+    resource: "gh issue ready*"
+    effect: deny
+  - action: shell
+    resource: "gh issue -* ready*"
+    effect: deny
+  - action: shell
+    resource: "gh issue develop*"
+    effect: deny
+  - action: shell
+    resource: "gh issue -* develop*"
+    effect: deny
+  - action: shell
+    resource: "gh issue update-branch*"
+    effect: deny
+  - action: shell
+    resource: "gh issue -* update-branch*"
+    effect: deny
+  - action: shell
+    resource: "gh issue revert*"
+    effect: deny
+  - action: shell
+    resource: "gh issue -* revert*"
+    effect: deny
+  - action: shell
+    resource: "gh auth login*"
+    effect: deny
+  - action: shell
+    resource: "gh auth logout*"
+    effect: deny
+  - action: shell
+    resource: "gh auth switch*"
+    effect: deny
+  - action: shell
+    resource: "gh auth refresh*"
+    effect: deny
+  - action: shell
+    resource: "gh auth setup-git*"
+    effect: deny
+  - action: shell
+    resource: "gh auth token*"
+    effect: deny
+  - action: shell
+    resource: "gh repo deploy-key*"
+    effect: deny
+  - action: shell
+    resource: "gh release*"
+    effect: deny
+  - action: shell
+    resource: "gh secret*"
+    effect: deny
+  - action: shell
+    resource: "gh variable*"
+    effect: deny
+  - action: shell
+    resource: "gh alias*"
+    effect: deny
+  - action: shell
+    resource: "gh ruleset*"
+    effect: deny
+  - action: shell
+    resource: "gh workflow run*"
+    effect: deny
+  - action: shell
+    resource: "gh workflow enable*"
+    effect: deny
+  - action: shell
+    resource: "gh workflow disable*"
+    effect: deny
+  - action: shell
+    resource: "gh run rerun*"
+    effect: deny
+  - action: shell
+    resource: "gh run cancel*"
+    effect: deny
+  - action: shell
+    resource: "gh run delete*"
+    effect: deny
+  - action: shell
+    resource: "gh repo create*"
+    effect: deny
+  - action: shell
+    resource: "gh repo delete*"
+    effect: deny
+  - action: shell
+    resource: "gh repo edit*"
+    effect: deny
+  - action: shell
+    resource: "gh repo archive*"
+    effect: deny
+  - action: shell
+    resource: "gh repo unarchive*"
+    effect: deny
+  - action: shell
+    resource: "gh repo rename*"
+    effect: deny
+  - action: shell
+    resource: "gh repo sync*"
+    effect: deny
+  - action: shell
+    resource: "gh repo fork*"
+    effect: deny
+  - action: shell
+    resource: "gh repo set-default*"
+    effect: deny
+  - action: shell
+    resource: "gh label create*"
+    effect: deny
+  - action: shell
+    resource: "gh label delete*"
+    effect: deny
+  - action: shell
+    resource: "gh label edit*"
+    effect: deny
+  - action: shell
+    resource: "gh label clone*"
+    effect: deny
+  - action: shell
+    resource: "gh project *"
+    effect: deny
+  - action: shell
+    resource: "gh gist create*"
+    effect: deny
+  - action: shell
+    resource: "gh gist delete*"
+    effect: deny
+  - action: shell
+    resource: "gh gist edit*"
+    effect: deny
+  - action: shell
+    resource: "gh cache delete*"
+    effect: deny
+  - action: shell
+    resource: "gh extension install*"
+    effect: deny
+  - action: shell
+    resource: "gh extension remove*"
+    effect: deny
+  - action: shell
+    resource: "gh extension upgrade*"
+    effect: deny
+  - action: shell
+    resource: "gh extension create*"
+    effect: deny
+  - action: shell
+    resource: "gh project list*"
+    effect: allow
+  - action: shell
+    resource: "gh project view*"
+    effect: allow
+  - action: shell
+    resource: "gh project item-list*"
+    effect: allow
+  - action: shell
+    resource: "gh project field-list*"
+    effect: allow
+  - action: shell
+    resource: "gh api*-X*"
+    effect: deny
+  - action: shell
+    resource: "gh api*--method*"
+    effect: deny
+  - action: shell
+    resource: "gh api* -f *"
+    effect: deny
+  - action: shell
+    resource: "gh api* -F *"
+    effect: deny
+  - action: shell
+    resource: "gh api*--field*"
+    effect: deny
+  - action: shell
+    resource: "gh api*--raw-field*"
+    effect: deny
+  - action: shell
+    resource: "gh api*--input*"
+    effect: deny
+  - action: shell
+    resource: "gh api graphql *"
+    effect: allow
+  - action: shell
+    resource: "gh api*mutation*"
+    effect: deny
+  - action: shell
+    resource: "gh api*@*"
+    effect: deny
+  - action: shell
+    resource: "gh api*--input*"
+    effect: deny
+  - action: shell
+    resource: "gh api*$*"
+    effect: deny
+  - action: shell
+    resource: "gh api*`*"
+    effect: deny
+  # Deploys and infra: through a package manager or runner (npm run deploy,
+  # yarn release, npx wrangler deploy, pnpm exec firebase deploy…), the deploy
+  # CLIs, --prod, and the infra tools with options before the verb.
+  - action: shell
+    resource: "npm deploy"
+    effect: deny
+  - action: shell
+    resource: "npm deploy *"
+    effect: deny
+  - action: shell
+    resource: "npm deploy:*"
+    effect: deny
+  - action: shell
+    resource: "npm * deploy"
+    effect: deny
+  - action: shell
+    resource: "npm * deploy *"
+    effect: deny
+  - action: shell
+    resource: "npm * deploy:*"
+    effect: deny
+  - action: shell
+    resource: "npm release"
+    effect: deny
+  - action: shell
+    resource: "npm release *"
+    effect: deny
+  - action: shell
+    resource: "npm release:*"
+    effect: deny
+  - action: shell
+    resource: "npm * release"
+    effect: deny
+  - action: shell
+    resource: "npm * release *"
+    effect: deny
+  - action: shell
+    resource: "npm * release:*"
+    effect: deny
+  - action: shell
+    resource: "npm publish"
+    effect: deny
+  - action: shell
+    resource: "npm publish *"
+    effect: deny
+  - action: shell
+    resource: "npm publish:*"
+    effect: deny
+  - action: shell
+    resource: "npm * publish"
+    effect: deny
+  - action: shell
+    resource: "npm * publish *"
+    effect: deny
+  - action: shell
+    resource: "npm * publish:*"
+    effect: deny
+  - action: shell
+    resource: "npm promote"
+    effect: deny
+  - action: shell
+    resource: "npm promote *"
+    effect: deny
+  - action: shell
+    resource: "npm promote:*"
+    effect: deny
+  - action: shell
+    resource: "npm * promote"
+    effect: deny
+  - action: shell
+    resource: "npm * promote *"
+    effect: deny
+  - action: shell
+    resource: "npm * promote:*"
+    effect: deny
+  - action: shell
+    resource: "npm rollback"
+    effect: deny
+  - action: shell
+    resource: "npm rollback *"
+    effect: deny
+  - action: shell
+    resource: "npm rollback:*"
+    effect: deny
+  - action: shell
+    resource: "npm * rollback"
+    effect: deny
+  - action: shell
+    resource: "npm * rollback *"
+    effect: deny
+  - action: shell
+    resource: "npm * rollback:*"
+    effect: deny
+  - action: shell
+    resource: "npm destroy"
+    effect: deny
+  - action: shell
+    resource: "npm destroy *"
+    effect: deny
+  - action: shell
+    resource: "npm destroy:*"
+    effect: deny
+  - action: shell
+    resource: "npm * destroy"
+    effect: deny
+  - action: shell
+    resource: "npm * destroy *"
+    effect: deny
+  - action: shell
+    resource: "npm * destroy:*"
+    effect: deny
+  - action: shell
+    resource: "yarn deploy"
+    effect: deny
+  - action: shell
+    resource: "yarn deploy *"
+    effect: deny
+  - action: shell
+    resource: "yarn deploy:*"
+    effect: deny
+  - action: shell
+    resource: "yarn * deploy"
+    effect: deny
+  - action: shell
+    resource: "yarn * deploy *"
+    effect: deny
+  - action: shell
+    resource: "yarn * deploy:*"
+    effect: deny
+  - action: shell
+    resource: "yarn release"
+    effect: deny
+  - action: shell
+    resource: "yarn release *"
+    effect: deny
+  - action: shell
+    resource: "yarn release:*"
+    effect: deny
+  - action: shell
+    resource: "yarn * release"
+    effect: deny
+  - action: shell
+    resource: "yarn * release *"
+    effect: deny
+  - action: shell
+    resource: "yarn * release:*"
+    effect: deny
+  - action: shell
+    resource: "yarn publish"
+    effect: deny
+  - action: shell
+    resource: "yarn publish *"
+    effect: deny
+  - action: shell
+    resource: "yarn publish:*"
+    effect: deny
+  - action: shell
+    resource: "yarn * publish"
+    effect: deny
+  - action: shell
+    resource: "yarn * publish *"
+    effect: deny
+  - action: shell
+    resource: "yarn * publish:*"
+    effect: deny
+  - action: shell
+    resource: "yarn promote"
+    effect: deny
+  - action: shell
+    resource: "yarn promote *"
+    effect: deny
+  - action: shell
+    resource: "yarn promote:*"
+    effect: deny
+  - action: shell
+    resource: "yarn * promote"
+    effect: deny
+  - action: shell
+    resource: "yarn * promote *"
+    effect: deny
+  - action: shell
+    resource: "yarn * promote:*"
+    effect: deny
+  - action: shell
+    resource: "yarn rollback"
+    effect: deny
+  - action: shell
+    resource: "yarn rollback *"
+    effect: deny
+  - action: shell
+    resource: "yarn rollback:*"
+    effect: deny
+  - action: shell
+    resource: "yarn * rollback"
+    effect: deny
+  - action: shell
+    resource: "yarn * rollback *"
+    effect: deny
+  - action: shell
+    resource: "yarn * rollback:*"
+    effect: deny
+  - action: shell
+    resource: "yarn destroy"
+    effect: deny
+  - action: shell
+    resource: "yarn destroy *"
+    effect: deny
+  - action: shell
+    resource: "yarn destroy:*"
+    effect: deny
+  - action: shell
+    resource: "yarn * destroy"
+    effect: deny
+  - action: shell
+    resource: "yarn * destroy *"
+    effect: deny
+  - action: shell
+    resource: "yarn * destroy:*"
+    effect: deny
+  - action: shell
+    resource: "pnpm deploy"
+    effect: deny
+  - action: shell
+    resource: "pnpm deploy *"
+    effect: deny
+  - action: shell
+    resource: "pnpm deploy:*"
+    effect: deny
+  - action: shell
+    resource: "pnpm * deploy"
+    effect: deny
+  - action: shell
+    resource: "pnpm * deploy *"
+    effect: deny
+  - action: shell
+    resource: "pnpm * deploy:*"
+    effect: deny
+  - action: shell
+    resource: "pnpm release"
+    effect: deny
+  - action: shell
+    resource: "pnpm release *"
+    effect: deny
+  - action: shell
+    resource: "pnpm release:*"
+    effect: deny
+  - action: shell
+    resource: "pnpm * release"
+    effect: deny
+  - action: shell
+    resource: "pnpm * release *"
+    effect: deny
+  - action: shell
+    resource: "pnpm * release:*"
+    effect: deny
+  - action: shell
+    resource: "pnpm publish"
+    effect: deny
+  - action: shell
+    resource: "pnpm publish *"
+    effect: deny
+  - action: shell
+    resource: "pnpm publish:*"
+    effect: deny
+  - action: shell
+    resource: "pnpm * publish"
+    effect: deny
+  - action: shell
+    resource: "pnpm * publish *"
+    effect: deny
+  - action: shell
+    resource: "pnpm * publish:*"
+    effect: deny
+  - action: shell
+    resource: "pnpm promote"
+    effect: deny
+  - action: shell
+    resource: "pnpm promote *"
+    effect: deny
+  - action: shell
+    resource: "pnpm promote:*"
+    effect: deny
+  - action: shell
+    resource: "pnpm * promote"
+    effect: deny
+  - action: shell
+    resource: "pnpm * promote *"
+    effect: deny
+  - action: shell
+    resource: "pnpm * promote:*"
+    effect: deny
+  - action: shell
+    resource: "pnpm rollback"
+    effect: deny
+  - action: shell
+    resource: "pnpm rollback *"
+    effect: deny
+  - action: shell
+    resource: "pnpm rollback:*"
+    effect: deny
+  - action: shell
+    resource: "pnpm * rollback"
+    effect: deny
+  - action: shell
+    resource: "pnpm * rollback *"
+    effect: deny
+  - action: shell
+    resource: "pnpm * rollback:*"
+    effect: deny
+  - action: shell
+    resource: "pnpm destroy"
+    effect: deny
+  - action: shell
+    resource: "pnpm destroy *"
+    effect: deny
+  - action: shell
+    resource: "pnpm destroy:*"
+    effect: deny
+  - action: shell
+    resource: "pnpm * destroy"
+    effect: deny
+  - action: shell
+    resource: "pnpm * destroy *"
+    effect: deny
+  - action: shell
+    resource: "pnpm * destroy:*"
+    effect: deny
+  - action: shell
+    resource: "bun deploy"
+    effect: deny
+  - action: shell
+    resource: "bun deploy *"
+    effect: deny
+  - action: shell
+    resource: "bun deploy:*"
+    effect: deny
+  - action: shell
+    resource: "bun * deploy"
+    effect: deny
+  - action: shell
+    resource: "bun * deploy *"
+    effect: deny
+  - action: shell
+    resource: "bun * deploy:*"
+    effect: deny
+  - action: shell
+    resource: "bun release"
+    effect: deny
+  - action: shell
+    resource: "bun release *"
+    effect: deny
+  - action: shell
+    resource: "bun release:*"
+    effect: deny
+  - action: shell
+    resource: "bun * release"
+    effect: deny
+  - action: shell
+    resource: "bun * release *"
+    effect: deny
+  - action: shell
+    resource: "bun * release:*"
+    effect: deny
+  - action: shell
+    resource: "bun publish"
+    effect: deny
+  - action: shell
+    resource: "bun publish *"
+    effect: deny
+  - action: shell
+    resource: "bun publish:*"
+    effect: deny
+  - action: shell
+    resource: "bun * publish"
+    effect: deny
+  - action: shell
+    resource: "bun * publish *"
+    effect: deny
+  - action: shell
+    resource: "bun * publish:*"
+    effect: deny
+  - action: shell
+    resource: "bun promote"
+    effect: deny
+  - action: shell
+    resource: "bun promote *"
+    effect: deny
+  - action: shell
+    resource: "bun promote:*"
+    effect: deny
+  - action: shell
+    resource: "bun * promote"
+    effect: deny
+  - action: shell
+    resource: "bun * promote *"
+    effect: deny
+  - action: shell
+    resource: "bun * promote:*"
+    effect: deny
+  - action: shell
+    resource: "bun rollback"
+    effect: deny
+  - action: shell
+    resource: "bun rollback *"
+    effect: deny
+  - action: shell
+    resource: "bun rollback:*"
+    effect: deny
+  - action: shell
+    resource: "bun * rollback"
+    effect: deny
+  - action: shell
+    resource: "bun * rollback *"
+    effect: deny
+  - action: shell
+    resource: "bun * rollback:*"
+    effect: deny
+  - action: shell
+    resource: "bun destroy"
+    effect: deny
+  - action: shell
+    resource: "bun destroy *"
+    effect: deny
+  - action: shell
+    resource: "bun destroy:*"
+    effect: deny
+  - action: shell
+    resource: "bun * destroy"
+    effect: deny
+  - action: shell
+    resource: "bun * destroy *"
+    effect: deny
+  - action: shell
+    resource: "bun * destroy:*"
+    effect: deny
+  - action: shell
+    resource: "npx deploy"
+    effect: deny
+  - action: shell
+    resource: "npx deploy *"
+    effect: deny
+  - action: shell
+    resource: "npx deploy:*"
+    effect: deny
+  - action: shell
+    resource: "npx * deploy"
+    effect: deny
+  - action: shell
+    resource: "npx * deploy *"
+    effect: deny
+  - action: shell
+    resource: "npx * deploy:*"
+    effect: deny
+  - action: shell
+    resource: "npx release"
+    effect: deny
+  - action: shell
+    resource: "npx release *"
+    effect: deny
+  - action: shell
+    resource: "npx release:*"
+    effect: deny
+  - action: shell
+    resource: "npx * release"
+    effect: deny
+  - action: shell
+    resource: "npx * release *"
+    effect: deny
+  - action: shell
+    resource: "npx * release:*"
+    effect: deny
+  - action: shell
+    resource: "npx publish"
+    effect: deny
+  - action: shell
+    resource: "npx publish *"
+    effect: deny
+  - action: shell
+    resource: "npx publish:*"
+    effect: deny
+  - action: shell
+    resource: "npx * publish"
+    effect: deny
+  - action: shell
+    resource: "npx * publish *"
+    effect: deny
+  - action: shell
+    resource: "npx * publish:*"
+    effect: deny
+  - action: shell
+    resource: "npx promote"
+    effect: deny
+  - action: shell
+    resource: "npx promote *"
+    effect: deny
+  - action: shell
+    resource: "npx promote:*"
+    effect: deny
+  - action: shell
+    resource: "npx * promote"
+    effect: deny
+  - action: shell
+    resource: "npx * promote *"
+    effect: deny
+  - action: shell
+    resource: "npx * promote:*"
+    effect: deny
+  - action: shell
+    resource: "npx rollback"
+    effect: deny
+  - action: shell
+    resource: "npx rollback *"
+    effect: deny
+  - action: shell
+    resource: "npx rollback:*"
+    effect: deny
+  - action: shell
+    resource: "npx * rollback"
+    effect: deny
+  - action: shell
+    resource: "npx * rollback *"
+    effect: deny
+  - action: shell
+    resource: "npx * rollback:*"
+    effect: deny
+  - action: shell
+    resource: "npx destroy"
+    effect: deny
+  - action: shell
+    resource: "npx destroy *"
+    effect: deny
+  - action: shell
+    resource: "npx destroy:*"
+    effect: deny
+  - action: shell
+    resource: "npx * destroy"
+    effect: deny
+  - action: shell
+    resource: "npx * destroy *"
+    effect: deny
+  - action: shell
+    resource: "npx * destroy:*"
+    effect: deny
+  - action: shell
+    resource: "bunx deploy"
+    effect: deny
+  - action: shell
+    resource: "bunx deploy *"
+    effect: deny
+  - action: shell
+    resource: "bunx deploy:*"
+    effect: deny
+  - action: shell
+    resource: "bunx * deploy"
+    effect: deny
+  - action: shell
+    resource: "bunx * deploy *"
+    effect: deny
+  - action: shell
+    resource: "bunx * deploy:*"
+    effect: deny
+  - action: shell
+    resource: "bunx release"
+    effect: deny
+  - action: shell
+    resource: "bunx release *"
+    effect: deny
+  - action: shell
+    resource: "bunx release:*"
+    effect: deny
+  - action: shell
+    resource: "bunx * release"
+    effect: deny
+  - action: shell
+    resource: "bunx * release *"
+    effect: deny
+  - action: shell
+    resource: "bunx * release:*"
+    effect: deny
+  - action: shell
+    resource: "bunx publish"
+    effect: deny
+  - action: shell
+    resource: "bunx publish *"
+    effect: deny
+  - action: shell
+    resource: "bunx publish:*"
+    effect: deny
+  - action: shell
+    resource: "bunx * publish"
+    effect: deny
+  - action: shell
+    resource: "bunx * publish *"
+    effect: deny
+  - action: shell
+    resource: "bunx * publish:*"
+    effect: deny
+  - action: shell
+    resource: "bunx promote"
+    effect: deny
+  - action: shell
+    resource: "bunx promote *"
+    effect: deny
+  - action: shell
+    resource: "bunx promote:*"
+    effect: deny
+  - action: shell
+    resource: "bunx * promote"
+    effect: deny
+  - action: shell
+    resource: "bunx * promote *"
+    effect: deny
+  - action: shell
+    resource: "bunx * promote:*"
+    effect: deny
+  - action: shell
+    resource: "bunx rollback"
+    effect: deny
+  - action: shell
+    resource: "bunx rollback *"
+    effect: deny
+  - action: shell
+    resource: "bunx rollback:*"
+    effect: deny
+  - action: shell
+    resource: "bunx * rollback"
+    effect: deny
+  - action: shell
+    resource: "bunx * rollback *"
+    effect: deny
+  - action: shell
+    resource: "bunx * rollback:*"
+    effect: deny
+  - action: shell
+    resource: "bunx destroy"
+    effect: deny
+  - action: shell
+    resource: "bunx destroy *"
+    effect: deny
+  - action: shell
+    resource: "bunx destroy:*"
+    effect: deny
+  - action: shell
+    resource: "bunx * destroy"
+    effect: deny
+  - action: shell
+    resource: "bunx * destroy *"
+    effect: deny
+  - action: shell
+    resource: "bunx * destroy:*"
+    effect: deny
+  - action: shell
+    resource: "netlify *deploy*"
+    effect: deny
+  - action: shell
+    resource: "netlify *publish*"
+    effect: deny
+  - action: shell
+    resource: "netlify *promote*"
+    effect: deny
+  - action: shell
+    resource: "netlify *rollback*"
+    effect: deny
+  - action: shell
+    resource: "netlify *destroy*"
+    effect: deny
+  - action: shell
+    resource: "vercel *deploy*"
+    effect: deny
+  - action: shell
+    resource: "vercel *publish*"
+    effect: deny
+  - action: shell
+    resource: "vercel *promote*"
+    effect: deny
+  - action: shell
+    resource: "vercel *rollback*"
+    effect: deny
+  - action: shell
+    resource: "vercel *destroy*"
+    effect: deny
+  - action: shell
+    resource: "wrangler *deploy*"
+    effect: deny
+  - action: shell
+    resource: "wrangler *publish*"
+    effect: deny
+  - action: shell
+    resource: "wrangler *promote*"
+    effect: deny
+  - action: shell
+    resource: "wrangler *rollback*"
+    effect: deny
+  - action: shell
+    resource: "wrangler *destroy*"
+    effect: deny
+  - action: shell
+    resource: "firebase *deploy*"
+    effect: deny
+  - action: shell
+    resource: "firebase *publish*"
+    effect: deny
+  - action: shell
+    resource: "firebase *promote*"
+    effect: deny
+  - action: shell
+    resource: "firebase *rollback*"
+    effect: deny
+  - action: shell
+    resource: "firebase *destroy*"
+    effect: deny
+  - action: shell
+    resource: "railway *deploy*"
+    effect: deny
+  - action: shell
+    resource: "railway *publish*"
+    effect: deny
+  - action: shell
+    resource: "railway *promote*"
+    effect: deny
+  - action: shell
+    resource: "railway *rollback*"
+    effect: deny
+  - action: shell
+    resource: "railway *destroy*"
+    effect: deny
+  - action: shell
+    resource: "serverless *deploy*"
+    effect: deny
+  - action: shell
+    resource: "serverless *publish*"
+    effect: deny
+  - action: shell
+    resource: "serverless *promote*"
+    effect: deny
+  - action: shell
+    resource: "serverless *rollback*"
+    effect: deny
+  - action: shell
+    resource: "serverless *destroy*"
+    effect: deny
+  - action: shell
+    resource: "sls *deploy*"
+    effect: deny
+  - action: shell
+    resource: "sls *publish*"
+    effect: deny
+  - action: shell
+    resource: "sls *promote*"
+    effect: deny
+  - action: shell
+    resource: "sls *rollback*"
+    effect: deny
+  - action: shell
+    resource: "sls *destroy*"
+    effect: deny
+  - action: shell
+    resource: "cdk *deploy*"
+    effect: deny
+  - action: shell
+    resource: "cdk *publish*"
+    effect: deny
+  - action: shell
+    resource: "cdk *promote*"
+    effect: deny
+  - action: shell
+    resource: "cdk *rollback*"
+    effect: deny
+  - action: shell
+    resource: "cdk *destroy*"
+    effect: deny
+  - action: shell
+    resource: "amplify *deploy*"
+    effect: deny
+  - action: shell
+    resource: "amplify *publish*"
+    effect: deny
+  - action: shell
+    resource: "amplify *promote*"
+    effect: deny
+  - action: shell
+    resource: "amplify *rollback*"
+    effect: deny
+  - action: shell
+    resource: "amplify *destroy*"
+    effect: deny
+  - action: shell
+    resource: "heroku *deploy*"
+    effect: deny
+  - action: shell
+    resource: "heroku *publish*"
+    effect: deny
+  - action: shell
+    resource: "heroku *promote*"
+    effect: deny
+  - action: shell
+    resource: "heroku *rollback*"
+    effect: deny
+  - action: shell
+    resource: "heroku *destroy*"
+    effect: deny
+  - action: shell
+    resource: "render *deploy*"
+    effect: deny
+  - action: shell
+    resource: "render *publish*"
+    effect: deny
+  - action: shell
+    resource: "render *promote*"
+    effect: deny
+  - action: shell
+    resource: "render *rollback*"
+    effect: deny
+  - action: shell
+    resource: "render *destroy*"
+    effect: deny
+  - action: shell
+    resource: "surge *deploy*"
+    effect: deny
+  - action: shell
+    resource: "surge *publish*"
+    effect: deny
+  - action: shell
+    resource: "surge *promote*"
+    effect: deny
+  - action: shell
+    resource: "surge *rollback*"
+    effect: deny
+  - action: shell
+    resource: "surge *destroy*"
+    effect: deny
+  - action: shell
+    resource: "* --prod"
+    effect: deny
+  - action: shell
+    resource: "* --prod *"
+    effect: deny
+  - action: shell
+    resource: "* --prod=*"
+    effect: deny
+  - action: shell
+    resource: "terraform apply*"
+    effect: deny
+  - action: shell
+    resource: "terraform destroy*"
+    effect: deny
+  - action: shell
+    resource: "terraform import*"
+    effect: deny
+  - action: shell
+    resource: "terraform taint*"
+    effect: deny
+  - action: shell
+    resource: "terraform state*"
+    effect: deny
+  - action: shell
+    resource: "tofu apply*"
+    effect: deny
+  - action: shell
+    resource: "tofu destroy*"
+    effect: deny
+  - action: shell
+    resource: "tofu import*"
+    effect: deny
+  - action: shell
+    resource: "tofu state*"
+    effect: deny
+  - action: shell
+    resource: "pulumi up*"
+    effect: deny
+  - action: shell
+    resource: "pulumi update*"
+    effect: deny
+  - action: shell
+    resource: "pulumi destroy*"
+    effect: deny
+  - action: shell
+    resource: "pulumi import*"
+    effect: deny
+  - action: shell
+    resource: "pulumi refresh*"
+    effect: deny
+  - action: shell
+    resource: "kubectl apply*"
+    effect: deny
+  - action: shell
+    resource: "kubectl create*"
+    effect: deny
+  - action: shell
+    resource: "kubectl delete*"
+    effect: deny
+  - action: shell
+    resource: "kubectl patch*"
+    effect: deny
+  - action: shell
+    resource: "kubectl replace*"
+    effect: deny
+  - action: shell
+    resource: "kubectl scale*"
+    effect: deny
+  - action: shell
+    resource: "kubectl rollout*"
+    effect: deny
+  - action: shell
+    resource: "kubectl edit*"
+    effect: deny
+  - action: shell
+    resource: "kubectl set*"
+    effect: deny
+  - action: shell
+    resource: "kubectl label*"
+    effect: deny
+  - action: shell
+    resource: "kubectl annotate*"
+    effect: deny
+  - action: shell
+    resource: "kubectl drain*"
+    effect: deny
+  - action: shell
+    resource: "kubectl cordon*"
+    effect: deny
+  - action: shell
+    resource: "kubectl taint*"
+    effect: deny
+  - action: shell
+    resource: "kubectl exec*"
+    effect: deny
+  - action: shell
+    resource: "kubectl cp*"
+    effect: deny
+  - action: shell
+    resource: "helm install*"
+    effect: deny
+  - action: shell
+    resource: "helm upgrade*"
+    effect: deny
+  - action: shell
+    resource: "helm uninstall*"
+    effect: deny
+  - action: shell
+    resource: "helm rollback*"
+    effect: deny
+  - action: shell
+    resource: "helm delete*"
+    effect: deny
+  - action: shell
+    resource: "kubectl -* apply*"
+    effect: deny
+  - action: shell
+    resource: "kubectl -* create*"
+    effect: deny
+  - action: shell
+    resource: "kubectl -* delete*"
+    effect: deny
+  - action: shell
+    resource: "kubectl -* patch*"
+    effect: deny
+  - action: shell
+    resource: "kubectl -* replace*"
+    effect: deny
+  - action: shell
+    resource: "kubectl -* scale*"
+    effect: deny
+  - action: shell
+    resource: "kubectl -* rollout*"
+    effect: deny
+  - action: shell
+    resource: "kubectl -* edit*"
+    effect: deny
+  - action: shell
+    resource: "kubectl -* exec*"
+    effect: deny
+  - action: shell
+    resource: "helm -* install*"
+    effect: deny
+  - action: shell
+    resource: "helm -* upgrade*"
+    effect: deny
+  - action: shell
+    resource: "helm -* uninstall*"
+    effect: deny
+  - action: shell
+    resource: "helm -* rollback*"
+    effect: deny
+  - action: shell
+    resource: "terraform -* apply*"
+    effect: deny
+  - action: shell
+    resource: "terraform -* destroy*"
+    effect: deny
+  - action: shell
+    resource: "tofu -* apply*"
+    effect: deny
+  - action: shell
+    resource: "tofu -* destroy*"
+    effect: deny
+  - action: shell
+    resource: "fly"
+    effect: deny
+  - action: shell
+    resource: "fly *"
+    effect: deny
+  - action: shell
+    resource: "flyctl*"
+    effect: deny
+  - action: shell
+    resource: "eas submit*"
+    effect: deny
+  - action: shell
+    resource: "eas update*"
+    effect: deny
+  - action: shell
+    resource: "eas deploy*"
+    effect: deny
+  - action: shell
+    resource: "fastlane*"
+    effect: deny
+  - action: shell
+    resource: "gcloud*"
+    effect: deny
+  - action: shell
+    resource: "aws"
+    effect: deny
+  - action: shell
+    resource: "aws *"
+    effect: deny
+  - action: shell
+    resource: "az *"
+    effect: deny
+  - action: shell
+    resource: "doctl*"
+    effect: deny
+  - action: shell
+    resource: "npm publish*"
+    effect: deny
+  - action: shell
+    resource: "npm * publish*"
+    effect: deny
+  - action: shell
+    resource: "yarn publish*"
+    effect: deny
+  - action: shell
+    resource: "yarn * publish*"
+    effect: deny
+  - action: shell
+    resource: "pnpm publish*"
+    effect: deny
+  - action: shell
+    resource: "pnpm * publish*"
+    effect: deny
+  - action: shell
+    resource: "make deploy*"
+    effect: deny
+  - action: shell
+    resource: "make release*"
+    effect: deny
+  - action: shell
+    resource: "make publish*"
+    effect: deny
+  - action: shell
+    resource: "make * deploy*"
+    effect: deny
+  # Rewriting sources (non-test edits by another route).
+  - action: shell
+    resource: "* --fix"
+    effect: deny
+  - action: shell
+    resource: "* --fix *"
+    effect: deny
+  - action: shell
+    resource: "* --fix=*"
+    effect: deny
+  - action: shell
+    resource: "* --write"
+    effect: deny
+  - action: shell
+    resource: "* --write *"
+    effect: deny
+  - action: shell
+    resource: "* --apply"
+    effect: deny
+  - action: shell
+    resource: "* --apply *"
+    effect: deny
+  - action: shell
+    resource: "* --apply-unsafe*"
+    effect: deny
+  - action: shell
+    resource: "gofmt *-w*"
+    effect: deny
+  - action: shell
+    resource: "go fmt*"
+    effect: deny
+  # Wiping, and credentials through the shell.
+  - action: shell
+    resource: "*.ssh/*"
+    effect: deny
+  - action: shell
+    resource: "*.ssh"
+    effect: deny
+  - action: shell
+    resource: "*.aws/*"
+    effect: deny
+  - action: shell
+    resource: "*.config/gh/*"
+    effect: deny
+  - action: shell
+    resource: "*.password-store*"
+    effect: deny
+  - action: shell
+    resource: "*.gnupg*"
+    effect: deny
+  - action: shell
+    resource: "rm -*r* /"
+    effect: deny
+  - action: shell
+    resource: "rm -*r* / *"
+    effect: deny
+  - action: shell
+    resource: "rm -*r* ~*"
+    effect: deny
+  - action: shell
+    resource: "rm -*r* $HOME*"
+    effect: deny
+  - action: shell
+    resource: "rm -*r* ..*"
+    effect: deny
+  - action: shell
+    resource: "rm -*r* ."
+    effect: deny
+  - action: shell
+    resource: "rm -*r* ./"
+    effect: deny
+  - action: shell
+    resource: "rm -*r* . *"
+    effect: deny
+  - action: shell
+    resource: "rm -*r* ./ *"
+    effect: deny
+  - action: shell
+    resource: "rm -*R* /"
+    effect: deny
+  - action: shell
+    resource: "rm -*R* / *"
+    effect: deny
+  - action: shell
+    resource: "rm -*R* ~*"
+    effect: deny
+  - action: shell
+    resource: "rm -*R* $HOME*"
+    effect: deny
+  - action: shell
+    resource: "rm -*R* ..*"
+    effect: deny
+  - action: shell
+    resource: "rm -*R* ."
+    effect: deny
+  - action: shell
+    resource: "rm -*R* ./"
+    effect: deny
 ---
 
 {{ template "qa-tester.md" dict "client" "opencode" }}

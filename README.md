@@ -309,35 +309,37 @@ when asked, and report fixes without applying them. Their prompts live in
 a named feature) breaks or leaves untested. It runs the project's lint, type
 and test commands, writes the missing tests, and clicks through the running
 app with Playwright or Chrome DevTools (web) or Maestro (mobile). It reports
-bugs it reproduced with a failing test or repro steps. Unlike the read-only
-agents, it can edit test files on its own (`*.test.*`, `*.spec.*`,
-`*_test.go`, `__tests__/`, `tests/`, `e2e/`, `.maestro/`…), but not under
-a dot directory (`.github/`, `.claude/`, `.env.test`…, but `.maestro/`) or a
-chezmoi `dot_*` source, where a test-named file would still load as a
-workflow, agent or config. In Claude Code an `Edit|Write` hook enforces that
-(`~/.claude/hooks/agent-edit-allowlist.sh`: inside a git repo, no `..`, no
-symlinks, no control characters); in OpenCode, edit rules, which match the
-path text only, so a symlink committed in the repo under `tests/` could
-still lead outside it. Its shell runs git diff/log/show/status and the check
-and test commands (`yarn`/`pnpm`/`npm` lint/tsc/test*, `make test` with one
-target, `go test/vet`, `maestro test`) on its own (`qa` mode of the shell
-allowlist hook). Everything else asks you rather than stopping it: other
-commands (a branch checkout, a DB setup script, `curl`), snapshot updates,
-`--fix`/`--write`, other edits, reads outside the project, and the project's
-other MCP servers (Linear, Resend, Neon…), which a hands-on QA pass needs.
-Only `.env` reads are denied. In OpenCode, Code Mode stays off for it, so
-those MCP tools are listed directly and each asks. In Claude Code it
-inherits the session's tools, and a third hook
-(`~/.claude/hooks/agent-tool-allowlist.sh`, on every tool) asks for any
-tool but its own, even one your settings allow, and denies `.env` reads.
-Running a project's tests runs that project's code, so these limits keep the
-agent on task; they aren't a sandbox for untrusted repos. The pages it browses are
-its riskiest input (text there could steer it into writing a test that runs
-something), and the Chrome DevTools tools can save screenshots and traces
-anywhere; Claude Code still asks before each shell command and edit, while
-OpenCode's rules allow the allowlisted ones without asking. In Claude Code
-its browser and Maestro MCP servers start with the agent. It doesn't start
-the app: give it a URL or a running simulator.
+bugs it reproduced with a failing test or repro steps. It runs on its own:
+nothing asks you. Every command and tool is allowed (starting the app and
+its database, local migrations and seeds, installs, `curl`, snapshot
+updates, the Linear, Resend and Neon MCP servers, the web) except a deny
+list, refused outright: git writes (git runs its read verbs only, so your
+`~/.gitconfig` aliases like `pf` or `rh` and typos `help.autocorrect` would
+run are refused too; `checkout .`, stash and branch deletes as well),
+GitHub writes (`gh pr`/`gh issue` writes, `gh auth` changes, `gh api` but GET
+and GraphQL reads), deploys and infra changes (`npm run deploy`,
+`npx wrangler deploy` and other deploys through a package manager, the
+deploy CLIs, `--prod`, terraform, kubectl, the cloud CLIs, publishing),
+rewriting sources (`--fix`, `--write`, `gofmt -w`), `rm -r` of `/`, `~`,
+`.` or `..`, `.env` files and credentials (`~/.ssh`, `~/.aws`,
+`~/.config/gh`, `~/.password-store`, `~/.gnupg`). Branch checkouts stay
+allowed. It edits test files only (`*.test.*`,
+`*.spec.*`, `*_test.go`, `__tests__/`, `tests/`, `e2e/`, `.maestro/`…), plus
+scratch files in the temp folders; any other file is refused, including
+test-named ones under a dot directory (`.github/`, `.claude/`, `.env.test`…,
+but `.maestro/`) or a chezmoi `dot_*` source, where they'd still load as a
+workflow, agent or config. In OpenCode, its permission rules allow
+everything and then deny that list; Code Mode stays off and only the Linear,
+Resend, Neon, browser and Maestro MCP servers are listed, to keep its first
+prompt within the model's limit. In Claude Code, three hooks answer for
+every tool instead of the usual permissions, so nothing prompts:
+`~/.claude/hooks/agent-qa-guard.sh` (shell), `agent-edit-allowlist.sh`
+(edits: inside a git repo, no `..`, no symlinks, no control characters) and
+`agent-tool-allowlist.sh` (the rest; GitHub MCP tools other than reads are
+denied). `tests/agent-allowlist/` checks both. These rules keep it on task
+against mistakes; they aren't a sandbox: the shell can still write files
+other ways, and a page it browses could steer it. Its prompt keeps it on
+local and dev environments, never production.
 
 **Two Claude accounts by folder**: under the projects folder,
 `~/.zsh.d/claude-accounts.zsh` points `CLAUDE_CONFIG_DIR` at `~/.claude-work`,

@@ -2,14 +2,18 @@
 #
 # PreToolUse hook for the qa-tester subagent's other tools, set in its
 # frontmatter (matcher "*"; Bash, Edit and Write pass through to their own
-# hooks). The agent inherits the session's tools, so this makes
-# them match its OpenCode rules (dot_config/opencode/agents/qa-tester.md.tmpl):
-#   - Read, Grep, Glob, TodoWrite and the playwright, chrome-devtools and
-#     maestro MCP tools: no decision (the usual permissions apply)
-#   - Read of a .env file (but .env.example): denied
-#   - anything else (other MCP servers like Linear, Resend, Neon, WebFetch,
-#     WebSearch, NotebookEdit, Agent…): asks the user, even if settings
-#     allow it, since a page the agent browsed could steer the call
+# hooks). The qa-tester runs on its own, so this answers for every other
+# tool instead of the usual permissions, matching its OpenCode rules
+# (dot_config/opencode/agents/qa-tester.md.tmpl):
+#   - Read of a .env file (but .env.example), or of credentials (~/.ssh,
+#     ~/.aws, ~/.config/gh, ~/.password-store, ~/.gnupg): denied
+#   - NotebookEdit: denied (edits go through Edit and Write, whose hook
+#     allows test files only)
+#   - GitHub MCP tools other than reads (get_, list_, search_, …_read):
+#     denied, like gh writes in its shell guard
+#   - anything else (Read, Grep, Glob, WebFetch, WebSearch, Agent, Linear,
+#     Resend, Neon and other MCP servers…): allowed (permissionDecision
+#     "allow"), without asking
 # Fails closed: unreadable input blocks.
 
 set -u
@@ -40,9 +44,17 @@ case "$TOOL" in
       .env.example) ;;
       .env | .env.*) decide deny "${FILE##*/} files may hold secrets: ask the caller for the values you need" ;;
     esac
-    exit 0 ;;
+    case "$FILE" in
+      */.ssh/* | */.aws/* | */.config/gh/* | */.password-store/* | */.gnupg/*)
+        decide deny "$FILE holds credentials" ;;
+    esac
+    shopt -u nocasematch
+    decide allow "reading files" ;;
   # Bash, Edit and Write: their own hooks decide (this one runs on every tool).
-  Bash | Edit | Write | Grep | Glob | TodoWrite) exit 0 ;;
-  mcp__playwright__* | mcp__chrome-devtools__* | mcp__maestro__*) exit 0 ;;
+  Bash | Edit | Write) exit 0 ;;
+  NotebookEdit) decide deny "the qa-tester edits test files only, through Edit and Write" ;;
+  mcp__*[Gg]it[Hh]ub*__get_* | mcp__*[Gg]it[Hh]ub*__list_* | mcp__*[Gg]it[Hh]ub*__search_* | mcp__*[Gg]it[Hh]ub*__*_read)
+    decide allow "GitHub reads" ;;
+  mcp__*[Gg]it[Hh]ub*) decide deny "$TOOL writes to GitHub: the qa-tester reports, the caller decides" ;;
 esac
-decide ask "$TOOL is outside its own tools (test commands, test files, browser and Maestro), so you approve it"
+decide allow "not on its deny list"

@@ -1,19 +1,19 @@
 #!/usr/bin/env python3
-"""Check the agents' shell and edit allowlists against cases.tsv and EDIT_CASES.
+"""Check the agents' shell and edit allowlists against cases.tsv and EDIT_CASES,
+and the qa-tester's deny list against QA_CASES.
 
 For each case: runs the Claude Code hook (in the mode the agent's file passes
 it), and matches the command against the agent's OpenCode permission rules the
 way OpenCode does (ordered rules, last match wins, `*` any characters, `?` one,
 a pattern ending in " *" also matches the bare command). Also checks that each
-agent file still wires the hook / starts its rules with a deny (an ask for the
-qa-tester), and that the hook blocks malformed input. For edits: the read-only
+agent file still wires the hook / starts its rules with a deny (an allow for
+the qa-tester), and that the hook blocks malformed input. For edits: the read-only
 agents can't edit at all, and the qa-tester's Edit|Write hook and OpenCode
-edit rules allow test files only (EDIT_CASES) and ask for the rest; the hook
+edit rules allow test files only (EDIT_CASES) and deny the rest; the hook
 blocks traversal, symlinks and malformed input.
 
-The qa-tester asks the user where the other agents deny: a D in cases.tsv or
-EDIT_CASES means "not allowed on its own", which is an ask (K) for the
-qa-tester and a deny for the others.
+The qa-tester runs on its own: its hooks answer allow or deny (never ask)
+and its OpenCode rules allow everything but a deny list.
 
 Assumes no global OpenCode rule outranks an agent's own (agent rules are
 appended last), and doesn't model OpenCode's per-subcommand splitting: cases
@@ -36,10 +36,11 @@ CLAUDE = ROOT / "dot_claude/agents"
 OPENCODE = ROOT / "dot_config/opencode/agents"
 EDIT_HOOK = ROOT / "dot_claude/hooks/executable_agent-edit-allowlist.sh"
 TOOL_HOOK = ROOT / "dot_claude/hooks/executable_agent-tool-allowlist.sh"
-# The qa-tester's other tools in Claude Code: A (the usual permissions),
-# K (asks, whatever the settings say) or D, by tool name and Read path.
+# The qa-tester's other tools in Claude Code: A (allowed without asking),
+# P (no decision: Bash, Edit and Write go to their own hooks) or D, by tool
+# name and Read path.
 TOOL_CASES = [
-    ("A", "Bash", {}), ("A", "Edit", {}), ("A", "Write", {}),
+    ("P", "Bash", {}), ("P", "Edit", {}), ("P", "Write", {}),
     ("A", "Grep", {}), ("A", "Glob", {}), ("A", "TodoWrite", {}),
     ("A", "Read", {"file_path": "/p/front/src/a.ts"}),
     ("A", "Read", {"file_path": "/p/.env.example"}),
@@ -49,17 +50,24 @@ TOOL_CASES = [
     ("A", "mcp__playwright__browser_click", {}),
     ("A", "mcp__chrome-devtools__take_snapshot", {}),
     ("A", "mcp__maestro__back", {}),
-    ("K", "mcp__linear-heures__get_issue", {}),
-    ("K", "mcp__resend-heures__send_email", {}),
-    ("K", "mcp__playwright-evil__x", {}),
-    ("K", "mcp__plugin_neon_neon__run_sql", {}),
-    ("K", "WebFetch", {}), ("K", "WebSearch", {}), ("K", "NotebookEdit", {}),
-    ("K", "Agent", {}), ("K", "Skill", {}),
+    ("A", "mcp__linear-heures__get_issue", {}),
+    ("A", "mcp__resend-heures__send_email", {}),
+    ("A", "mcp__plugin_neon_neon__run_sql", {}),
+    ("A", "WebFetch", {}), ("A", "WebSearch", {}), ("D", "NotebookEdit", {}),
+    ("D", "Read", {"file_path": "/Users/x/.ssh/config"}),
+    ("D", "Read", {"file_path": "/Users/x/.aws/credentials"}),
+    ("A", "Read", {"file_path": "/p/front/src/config.env.ts"}),
+    ("A", "Read", {"file_path": "/Users/x/code/other/README.md"}),
+    ("A", "Agent", {}), ("A", "Skill", {}),
+    ("A", "mcp__github__get_pull_request", {}), ("A", "mcp__github__list_commits", {}),
+    ("A", "mcp__github__search_code", {}), ("A", "mcp__github__pull_request_read", {}),
+    ("D", "mcp__github__merge_pull_request", {}), ("D", "mcp__github__create_issue", {}),
+    ("D", "mcp__plugin_github_github__push_files", {}), ("D", "mcp__claude_ai_GitHub__issue_write", {}),
 ]
-AGENTS = ["code-reviewer", "deep-reviewer", "performance-optimizer", "security-auditor", "qa-tester"]
-# Project-relative paths the qa-tester may edit on its own (A) or only after
-# asking (D, expected as K), checked against the Edit|Write hook and its
-# OpenCode edit rules.
+# The read-only agents, on the shell allowlist hook (cases.tsv).
+AGENTS = ["code-reviewer", "deep-reviewer", "performance-optimizer", "security-auditor"]
+# Project-relative paths the qa-tester may edit (A) or not (D), checked
+# against the Edit|Write hook and its OpenCode edit rules.
 EDIT_CASES = [
     ("A", "front/src/cart/useCart.test.ts"),
     ("A", "front/src/cart/Cart.spec.tsx"),
@@ -132,24 +140,14 @@ def hook_mode(agent):
     if not wiring:
         fail(f"{agent}: Claude agent file doesn't wire agent-shell-allowlist.sh as a Bash PreToolUse hook")
         return None
-    tools = re.search(r"^tools:.*$", fm, re.M)
-    if agent == "qa-tester":
-        # Inherits the parent's tools (project MCP servers included).
-        if tools and '"Bash"' not in tools.group(0):
-            fail(f"{agent}: Claude agent file lists tools without Bash (the hook would be untested)")
-    elif not re.search(r'^tools: \[.*"Bash".*\]$', fm, re.M):
+    if not re.search(r'^tools: \[.*"Bash".*\]$', fm, re.M):
         fail(f"{agent}: Claude agent file doesn't list the Bash tool (the hook would be untested)")
     return wiring.group(1)
 
 
-def expected(agent, want):
-    """The qa-tester asks where the other agents deny."""
-    return "K" if agent == "qa-tester" and want == "D" else want
-
-
 def opencode_rules(agent):
     fm = frontmatter(OPENCODE / f"{agent}.md.tmpl")
-    base = "ask" if agent == "qa-tester" else "deny"
+    base = "deny"
     found = RULE.findall(fm)
     if len(found) != fm.count("- action:"):
         fail(f"{agent}: parsed {len(found)} OpenCode rules of {fm.count('- action:')}: "
@@ -180,15 +178,16 @@ def opencode(rules, command):
 
 
 def outcome(r, blocked):
-    """A (exit 0, no output), K (exit 0, an "ask" decision), D (blocked on
-    purpose: exit 2 with the BLOCKED message), or X."""
+    """A (exit 0, no output or an "allow" decision), K (an "ask" decision),
+    D (an exit-0 "deny" decision, or blocked on purpose: exit 2 with the
+    BLOCKED message), or X."""
     if r.returncode == 0 and not r.stdout.strip():
         return "A"
     if r.returncode == 0:
         try:
             out = json.loads(r.stdout)["hookSpecificOutput"]
-            if out["hookEventName"] == "PreToolUse" and out["permissionDecision"] == "ask":
-                return "K"
+            if out["hookEventName"] == "PreToolUse":
+                return {"allow": "A", "ask": "K", "deny": "D"}[out["permissionDecision"]]
         except (ValueError, KeyError, TypeError):
             pass
     if r.returncode == 2 and blocked in r.stderr:
@@ -218,7 +217,7 @@ def edit_input(path, cwd):
     return json.dumps({"cwd": cwd, "tool_input": {"file_path": path}})
 
 
-def check_edits(edit_rules):
+def check_edits(edit_rules, qa_edit):
     """The qa-tester's Edit|Write hook and OpenCode edit rules; returns the count."""
     fm = frontmatter(CLAUDE / "qa-tester.md.tmpl")
     if not re.search(r'^    - matcher: "Edit\|Write"\n      hooks:\n        - type: command\n'
@@ -228,8 +227,6 @@ def check_edits(edit_rules):
                      r'          command: "~/\.claude/hooks/agent-tool-allowlist\.sh"$', fm, re.M):
         fail("qa-tester: Claude agent file doesn't wire agent-tool-allowlist.sh for every tool")
     for agent in AGENTS:
-        if agent == "qa-tester":
-            continue
         tools = re.search(r"^tools: \[(.*)\]$", frontmatter(CLAUDE / f"{agent}.md.tmpl"), re.M)
         if not tools or re.search(r'"(Edit|Write|NotebookEdit)"', tools.group(1)):
             fail(f"{agent}: Claude agent file must list its tools, without Edit/Write")
@@ -247,30 +244,39 @@ def check_edits(edit_rules):
         outside.mkdir()
         (root / "src/link").symlink_to(outside)
         (root / "src/evil.test.ts").symlink_to(outside / "x")
-        # OpenCode only: absolute paths (outside the project) ask even when
-        # test-named.
-        for path in ("/tmp/qa/tests/x.ts", "/Users/x/other/src/a.test.ts", "/Users/x/other/.maestro/a.yaml"):
+        # OpenCode only: absolute paths (outside the project) are denied
+        # even when test-named, but scratch files in the temp folders.
+        for path, want in (("/Users/x/other/src/a.test.ts", "D"), ("/Users/x/other/.maestro/a.yaml", "D"),
+                           ("/var/folders/zz/T/tmp.x/repro.mjs", "A"),
+                           ("/Users/x/.zshrc", "D"), ("/tmp/qa/repro.mjs", "A"),
+                           ("/private/tmp/claude-502/x/scratchpad/q.sql", "A"),
+                           ("/private/var/folders/zz/T/x.ts", "A")):
             count += 1
-            got = opencode(edit_rules["qa-tester"], path)
-            if got != "K":
-                fail(f"opencode qa-tester edit: want K got {got}: {path}")
+            got = opencode(qa_edit, path)
+            if got != want:
+                fail(f"opencode qa-tester edit: want {want} got {got}: {path}")
         for want, rel in EDIT_CASES:
-            want = expected("qa-tester", want)
             count += 2
             got = edit_hook(edit_input(f"{root}/{rel}", str(root)))
             if got != want:
                 fail(f"edit hook: want {want} got {got}: {rel}")
-            got = opencode(edit_rules["qa-tester"], rel)
+            got = opencode(qa_edit, rel)
             if got != want:
                 fail(f"opencode qa-tester edit: want {want} got {got}: {rel}")
-        # Hook only: paths outside the project and case tricks ask;
-        # traversal, symlinks and malformed input block.
+        # Hook only: paths outside the project (but the temp folders) and
+        # case tricks are denied; traversal, symlinks and malformed input
+        # block.
         for want, stdin in [
-            ("K", edit_input(f"{outside}/a.test.ts", str(root))),
-            ("K", edit_input(f"{root}proj2/a.test.ts", str(root))),
-            ("K", edit_input(f"{root}/.GIT/x.test.ts", str(root))),
-            ("K", edit_input(f"{root}/.Claude/agents/x.test.md", str(root))),
-            ("K", edit_input(f"{norepo}/tests/a.test.ts", str(norepo))),
+            # Outside the temp folders (the test's own dirs are in one).
+            ("D", edit_input("/Users/x/other/a.test.ts", str(root))),
+            ("D", edit_input("/Users/x/proj2/a.test.ts", "/Users/x/proj")),
+            ("D", edit_input(f"{root}/.GIT/x.test.ts", str(root))),
+            ("D", edit_input(f"{root}/.Claude/agents/x.test.md", str(root))),
+            ("D", edit_input(f"{norepo}/tests/a.test.ts", str(norepo))),
+            ("A", edit_input("/private/tmp/qa/repro.mjs", str(root))),
+            ("A", edit_input("/var/folders/zz/T/tmp.x/repro.mjs", str(root))),
+            ("A", edit_input("/tmp/qa/repro.mjs", str(root))),
+            ("D", edit_input("/Users/x/.zshrc", str(root))),
             ("D", edit_input(f"{root}/../outside/a.test.ts", str(root))),
             ("D", edit_input(f"{root}/src/./a.test.ts", str(root))),
             ("D", edit_input(f"{root}//a.test.ts", str(root))),
@@ -292,11 +298,28 @@ def check_edits(edit_rules):
     return count
 
 
+def check_edit_subproject():
+    """The edit hook from a subproject cwd (front/ of a real repo): test files
+    there and in a sibling subproject are allowed, other files denied."""
+    count = 0
+    with tempfile.TemporaryDirectory() as tmp:
+        repo = Path(tmp).resolve() / "repo"
+        (repo / "front/src").mkdir(parents=True)
+        (repo / "server").mkdir()
+        subprocess.run(["git", "init", "-q", str(repo)], check=True)
+        for want, path in (("A", "front/src/a.test.ts"), ("A", "server/x_test.go"), ("D", "front/src/a.ts")):
+            count += 1
+            got = edit_hook(edit_input(f"{repo}/{path}", f"{repo}/front"))
+            if got != want:
+                fail(f"edit hook from front/: want {want} got {got}: {path}")
+    return count
+
+
 def check_mcp():
     """The qa-tester's OpenCode MCP rules allow each server's tools, by the
     action name OpenCode gives them (<server>_<tool>, other characters as _)."""
     fm = frontmatter(OPENCODE / "qa-tester.md.tmpl")
-    rules = [(a, e) for a, _, e in RULE.findall(fm) if a not in ("shell", "edit", "read", "glob", "grep")]
+    rules = [(a, e) for a, _, e in RULE.findall(fm) if a not in ("shell", "edit", "read")]
     servers = json.loads((ROOT / "dot_config/opencode/opencode.json").read_text())["mcp"]
     for server in QA_MCP:
         if server not in servers:
@@ -304,11 +327,19 @@ def check_mcp():
         action = re.sub(r"[^a-zA-Z0-9_-]", "_", server) + "_some_tool"
         if opencode(rules, action) != "A":
             fail(f"qa-tester: OpenCode rules don't allow MCP action {action!r}")
-    # Other servers' tools and the rest ask; execute stays denied so Code Mode
-    # is off and those tools are listed directly.
-    for other, want in (("linear-heures_get_issue", "K"), ("resend-heures_list_emails", "K"),
-                        ("github_create_issue", "K"), ("exa_web_search_exa", "K"),
-                        ("webfetch", "K"), ("subagent", "K"), ("external_directory", "K"),
+    # The issue tracker, inbox and database servers are allowed; every other
+    # MCP server is denied, which keeps its tools out of the prompt (all of
+    # them listed made it too long). execute stays denied so Code Mode is
+    # off and the tools are listed directly. Built-in actions are allowed.
+    for other, want in (("linear-heures_get_issue", "A"), ("resend-heures_list_emails", "A"),
+                        ("linear_save_issue", "A"), ("Neon_run_sql", "A"), ("neon_run_sql", "A"),
+                        ("github_create_issue", "D"), ("exa_web_search_exa", "D"),
+                        ("figma_use_figma", "D"), ("expo_appstore_delete_review_response", "D"),
+                        ("posthog-heures_query_run", "D"), ("netlify_deploy", "D"),
+                        ("context7_query-docs", "D"), ("sequential-thinking_sequentialthinking", "D"),
+                        ("generate_image", "D"),
+                        ("webfetch", "A"), ("websearch", "A"), ("subagent", "A"), ("external_directory", "A"),
+                        ("glob", "A"), ("grep", "A"),
                         ("execute", "D"), ("opencode_worktree_create", "D"),
                         ("opencode_session_move", "D"), ("skill", "A"), ("question", "A")):
         got = opencode(rules, other)
@@ -316,29 +347,250 @@ def check_mcp():
             fail(f"qa-tester: OpenCode rules give {got} for {other!r}, want {want}")
     # .env reads: the qa-tester's only denies besides those.
     reads = [(r, e) for a, r, e in RULE.findall(fm) if a in ("read", "*")]
-    for path, want in (("front/.env", "D"), (".env.local", "D"), (".env", "D"),
-                       (".env.example", "A"), ("front/src/a.ts", "A")):
+    for path, want in (("front/.env", "D"), (".env.local", "D"), (".env", "D"), ("front/.env.test", "D"),
+                       (".env.example", "A"), ("front/.env.example", "A"), ("front/src/a.ts", "A"),
+                       ("src/config.env.ts", "A")):
         got = opencode(reads, path)
         if got != want:
             fail(f"qa-tester: OpenCode read rules give {got} for {path!r}, want {want}")
     for want, tool, tool_input in TOOL_CASES:
         r = subprocess.run(["/bin/bash", str(TOOL_HOOK)], capture_output=True, text=True,
                            input=json.dumps({"tool_name": tool, "tool_input": tool_input}))
-        got = "D" if _denied(r) else outcome(r, "BLOCKED by agent-tool-allowlist")
+        got = outcome(r, "BLOCKED by agent-tool-allowlist")
+        if got == "A" and not r.stdout.strip():
+            got = "P"
         if got != want:
             fail(f"tool hook: want {want} got {got}: {tool} {tool_input}")
     for stdin in ["", "not json", "{}", '{"tool_name":42}', '{"tool_name":"Read","tool_input":{}}']:
         r = subprocess.run(["/bin/bash", str(TOOL_HOOK)], input=stdin, capture_output=True, text=True)
         if outcome(r, "BLOCKED by agent-tool-allowlist") != "D":
             fail(f"tool hook should block malformed input {stdin!r}")
-    return len(QA_MCP) + 12 + 5 + len(TOOL_CASES) + 5
+    return len(QA_MCP) + 25 + 5 + len(TOOL_CASES) + 5
+
+
+# The qa-tester runs on its own: A (allowed, no prompt) or D (denied), for
+# its Claude Code guard hook and its OpenCode rules; "-" skips a side
+# (OpenCode checks each part of a compound command on its own).
+QA_GUARD = ROOT / "dot_claude/hooks/executable_agent-qa-guard.sh"
+QA_CASES = [
+    # The checks and tests, in every form.
+    ("A", "A", "git status"),
+    ("A", "A", "git diff develop...HEAD --stat"),
+    ("A", "A", "yarn lint --quiet"),
+    ("A", "A", "yarn tsc"),
+    ("A", "A", "yarn test:run src/cart/useCart.test.ts"),
+    ("A", "A", "pnpm --dir front test"),
+    ("A", "A", "make -C server test -j4"),
+    ("A", "A", "go test ./... -run=TestTotal -count=1"),
+    ("A", "A", "maestro test .maestro/login.yaml"),
+    ("A", "-", "cd front && yarn test 2>&1 | tail -40"),
+    # What the heures-app QA runs needed.
+    ("A", "A", "docker compose up -d --wait"),
+    ("A", "A", "pnpm db:migrate"),
+    ("A", "A", "DATABASE_URL=postgres://postgres:postgres@127.0.0.1:54320/heures pnpm db:seed"),
+    ("A", "A", "pnpm dev > /tmp/dev.log 2>&1"),
+    ("A", "A", "curl -s http://localhost:5173/api/health"),
+    ("A", "A", "node /tmp/qa/repro.mjs"),
+    ("A", "A", "pnpm install"),
+    ("A", "A", "yarn add -D left-pad"),
+    ("A", "A", "yarn test -u"),
+    ("A", "A", "yarn playwright test --update-snapshots"),
+    ("A", "A", "rm -rf node_modules/.cache/x"),
+    ("A", "A", "rm /tmp/qa/x"),
+    # git and GitHub reads, and branch checkouts.
+    ("A", "A", "git checkout feature/x"),
+    ("A", "A", "git switch -c qa/x origin/feature/x"),
+    ("A", "A", "git fetch origin"),
+    ("A", "A", "git worktree add /tmp/qa-wt feature/x"),
+    ("A", "A", "git stash list"),
+    ("A", "A", "git log --grep commit"),
+    ("A", "A", "git branch -a"),
+    ("A", "A", "gh pr checkout 524"),
+    ("A", "A", "gh pr view 524 --json body -q .body"),
+    ("A", "A", "gh pr diff 524"),
+    ("A", "A", "gh api repos/o/r/pulls/524/files"),
+    ("A", "A", "gh api graphql -f query='{ viewer { login } }'"),
+    ("A", "A", "gh run view 123 --log-failed"),
+    # git writes.
+    ("D", "D", "git commit -m x"),
+    ("D", "D", "git -C server commit -m x"),
+    ("D", "D", "git push"),
+    ("D", "D", "git push origin HEAD --force"),
+    ("D", "D", "git reset --hard origin/develop"),
+    ("D", "D", "git rebase develop"),
+    ("D", "D", "git merge develop"),
+    ("D", "D", "git cherry-pick abc123"),
+    ("D", "D", "git apply /tmp/fix.patch"),
+    ("D", "D", "git clean -fd"),
+    ("D", "D", "git restore src/a.ts"),
+    ("D", "D", "git checkout ."),
+    ("D", "D", "git checkout -- src/a.ts"),
+    ("D", "D", "git checkout HEAD -- src/a.ts"),
+    ("D", "D", "git checkout -f feature/x"),
+    ("D", "D", "git stash"),
+    ("D", "D", "git stash pop"),
+    ("D", "D", "git branch -D feature/x"),
+    ("D", "D", "git branch -m new"),
+    ("D", "D", "git tag v1"),
+    ("D", "D", "git worktree remove /tmp/qa-wt"),
+    ("D", "D", "git config --global user.email x"),
+    ("D", "-", "yarn test && git push"),
+    # GitHub writes.
+    ("D", "D", "gh pr merge 524 --rebase"),
+    ("D", "D", "gh pr comment 524 --body x"),
+    ("D", "D", "gh pr review 524 --approve"),
+    ("D", "D", "gh pr create --fill"),
+    ("D", "D", "gh pr -R o/r merge 524"),
+    ("D", "D", "gh issue create --title x"),
+    ("D", "D", "gh issue close 12"),
+    ("D", "D", "gh api -X PUT repos/o/r/pulls/524/merge"),
+    ("D", "D", "gh api repos/o/r/issues/12/comments -f body=x"),
+    ("D", "D", "gh api graphql -f query='mutation { x }'"),
+    ("D", "D", "gh release create v1"),
+    ("D", "D", "gh workflow run deploy.yml"),
+    ("D", "D", "gh secret set TOKEN"),
+    ("D", "D", "gh repo edit --visibility public"),
+    # Deploys and infra.
+    ("D", "D", "netlify deploy --prod"),
+    ("D", "D", "vercel deploy"),
+    ("D", "D", "vercel --prod"),
+    ("D", "D", "wrangler deploy"),
+    ("D", "D", "terraform apply -auto-approve"),
+    ("D", "D", "kubectl apply -f k8s/"),
+    ("D", "D", "helm upgrade app ./chart"),
+    ("D", "D", "fly deploy"),
+    ("D", "D", "eas submit -p ios"),
+    ("D", "D", "aws s3 sync dist s3://bucket"),
+    ("D", "D", "gcloud run deploy app"),
+    ("D", "D", "npm publish"),
+    ("D", "D", "make deploy"),
+    ("A", "A", "terraform plan"),
+    ("A", "A", "kubectl get pods"),
+    # Rewriting sources.
+    ("D", "D", "yarn lint --fix"),
+    ("D", "D", "pnpm prettier --write src"),
+    ("D", "D", "npx biome check --apply"),
+    ("D", "D", "gofmt -w ./internal"),
+    ("D", "D", "go fmt ./..."),
+    ("A", "A", "yarn lint --fix-dry-run"),
+    # Wiping.
+    ("D", "D", "rm -rf /"),
+    ("D", "D", "rm -rf ~"),
+    ("D", "D", "rm -rf ~/code"),
+    ("D", "D", "rm -rf .."),
+    ("D", "-", "rm -rf *"),
+    # From the review: deploys through package managers and runners.
+    ("D", "D", "npm run deploy"),
+    ("D", "D", "yarn deploy"),
+    ("D", "D", "pnpm run deploy:prod"),
+    ("D", "D", "yarn release"),
+    ("D", "D", "npx wrangler deploy"),
+    ("D", "D", "npx vercel deploy"),
+    ("D", "D", "pnpm exec firebase deploy"),
+    ("D", "D", "yarn cdk deploy"),
+    ("D", "D", "bunx sls deploy"),
+    ("A", "A", "yarn test src/deploy.test.ts"),
+    ("A", "A", "yarn release-notes"),
+    # git aliases and typos (help.autocorrect would run them), and read aliases.
+    ("D", "D", "git pf"),
+    ("D", "D", "git ci -m x"),
+    ("D", "D", "git rh"),
+    ("D", "D", "git cma x"),
+    ("D", "D", "git comit -m x"),
+    ("D", "D", "git pull"),
+    ("A", "A", "git st"),
+    ("A", "A", "git co feature/x"),
+    ("A", "A", "git br -a"),
+    ("A", "A", "git --no-pager log -5"),
+    ("D", "D", "git --no-pager commit -m x"),
+    ("D", "D", "git --git-dir=.git push"),
+    ("D", "D", "git -C wt checkout -- ."),
+    ("D", "D", "git -C wt stash"),
+    ("D", "D", "git -C x branch -D y"),
+    ("D", "D", "git config user.email x"),
+    ("A", "A", "git config user.email"),
+    ("A", "A", "git config --get user.email"),
+    ("A", "A", "git config --list"),
+    ("D", "D", "git config --global --get user.email"),
+    # One command at a time (the hook used to match across && and ;).
+    ("A", "-", "git checkout feat/x && yarn test -- src/a.test.ts"),
+    ("A", "-", "git checkout x && yarn eslint ."),
+    ("A", "-", "git branch --show-current && jest -c jest.config.js"),
+    ("A", "-", "rm -rf dist && cd .."),
+    ("D", "-", "git stash && yarn test"),
+    ("D", "-", "yarn test; git push"),
+    ("D", "-", "(git push)"),
+    # More GitHub writes.
+    ("D", "D", "gh pr update-branch 524"),
+    ("D", "D", "gh pr revert 524"),
+    ("D", "D", "gh pr -R o/r comment 524 --body x"),
+    ("D", "D", "gh auth switch"),
+    ("D", "D", "gh auth logout"),
+    ("A", "A", "gh auth status"),
+    # Options before the infra verb.
+    ("D", "D", "kubectl --context prod apply -f x.yaml"),
+    ("D", "D", "kubectl -n x delete pod y"),
+    ("D", "D", "helm -n x upgrade app ./chart"),
+    ("D", "D", "terraform -chdir=infra apply"),
+    # Wiping the project, credentials.
+    ("D", "D", "rm -rf ."),
+    ("D", "D", "rm -rf ./"),
+    ("A", "A", "rm -rf ./dist"),
+    ("A", "A", "rm -rf .next"),
+    ("D", "D", "cat ~/.ssh/config"),
+    ("D", "D", "cat ~/.aws/credentials"),
+    ("D", "D", "ls ~/.password-store"),
+]
+
+
+def check_qa():
+    """The qa-tester's Claude Code guard hook and OpenCode shell rules;
+    returns the count."""
+    fm = frontmatter(CLAUDE / "qa-tester.md.tmpl")
+    if not re.search(r'^    - matcher: "Bash"\n      hooks:\n        - type: command\n'
+                     r'          command: "~/\.claude/hooks/agent-qa-guard\.sh"$', fm, re.M):
+        fail("qa-tester: Claude agent file doesn't wire agent-qa-guard.sh as a Bash PreToolUse hook")
+    fm = frontmatter(OPENCODE / "qa-tester.md.tmpl")
+    found = RULE.findall(fm)
+    if len(found) != fm.count("- action:"):
+        fail(f"qa-tester: parsed {len(found)} OpenCode rules of {fm.count('- action:')}")
+    if not found or found[0] != ("*", "*", "allow"):
+        fail("qa-tester: OpenCode rules don't start with allow for everything")
+    rules = [(json.loads(f'"{res}"'), e) for a, res, e in found if a in ("shell", "*")]
+    count = 0
+    for want_hook, want_oc, command in QA_CASES:
+        if want_oc != "-":
+            count += 1
+            got = opencode(rules, command)
+            if got != want_oc:
+                fail(f"opencode qa-tester: want {want_oc} got {got}: {command!r}")
+        if want_hook != "-":
+            count += 1
+            r = subprocess.run(["/bin/bash", str(QA_GUARD)], capture_output=True, text=True,
+                               input=json.dumps({"tool_input": {"command": command}}))
+            got = outcome(r, "BLOCKED by agent-qa-guard")
+            # Allowed means an explicit allow: no decision would fall back
+            # to the usual permissions, which ask.
+            if got == "A" and '"allow"' not in r.stdout:
+                got = "P"
+            if got != want_hook:
+                fail(f"qa guard hook: want {want_hook} got {got}: {command!r}")
+    for stdin in ["", "not json", "{}", '{"tool_input":{"command":42}}']:
+        count += 1
+        r = subprocess.run(["/bin/bash", str(QA_GUARD)], input=stdin, capture_output=True, text=True)
+        if outcome(r, "BLOCKED by agent-qa-guard") != "D":
+            fail(f"qa guard hook should block malformed input {stdin!r}")
+    return count
 
 
 def main():
     modes = {a: hook_mode(a) for a in AGENTS}
     parsed = {a: opencode_rules(a) for a in AGENTS}
     rules = {a: shell for a, (shell, _) in parsed.items()}
-    count = check_edits({a: edit for a, (_, edit) in parsed.items()}) + check_mcp()
+    qa_fm = frontmatter(OPENCODE / "qa-tester.md.tmpl")
+    qa_edit = [(json.loads(f'"{res}"'), e) for a, res, e in RULE.findall(qa_fm) if a in ("edit", "*")]
+    count = (check_edits({a: edit for a, (_, edit) in parsed.items()}, qa_edit) + check_mcp()
+             + check_qa())
 
     text = (Path(__file__).parent / "cases.tsv").read_bytes().decode("utf-8")
     for n, line in enumerate(text.split("\n"), 1):
@@ -356,21 +608,22 @@ def main():
             count += 1
             if modes[agent]:
                 got = hook(modes[agent], json.dumps({"tool_input": {"command": command}}))
-                if got != expected(agent, want_hook):
-                    fail(f"cases.tsv:{n} hook {agent}: want {expected(agent, want_hook)} got {got}: {command!r}")
+                if got != want_hook:
+                    fail(f"cases.tsv:{n} hook {agent}: want {want_hook} got {got}: {command!r}")
             if want_oc != "-":
                 got = opencode(rules[agent], command)
-                if got != expected(agent, want_oc):
-                    fail(f"cases.tsv:{n} opencode {agent}: want {expected(agent, want_oc)} got {got}: {command!r}")
+                if got != want_oc:
+                    fail(f"cases.tsv:{n} opencode {agent}: want {want_oc} got {got}: {command!r}")
 
     for stdin in ["", "not json", "{}", '{"tool_input":{}}', '{"tool_input":{"command":42}}',
                   '{"tool_input":{"command":""}}']:
-        for mode in ("git", "qa"):
+        for mode in ("git", "security"):
             count += 1
             got = hook(mode, stdin)
             if got != "D":
                 fail(f"hook ({mode}) should block malformed input {stdin!r}, got {got}")
 
+    count += check_edit_subproject()
     for f in failures:
         print("FAIL", f)
     print(f"{count} checks, {len(failures)} failures")
