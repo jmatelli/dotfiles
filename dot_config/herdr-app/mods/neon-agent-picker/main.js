@@ -10,7 +10,7 @@
 //
 // Looks like neon-picker (the Go to… palette), its sibling.
 
-import { View, div, svg } from "gpui-kit";
+import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { agents, spaces, run, theme, settings, props, closeOverlay, shared, setShared } from "herdr";
 
@@ -139,6 +139,7 @@ export default class AgentPicker extends View {
       fixed ? el.absolute().left(0).right(0).top(tops[i] - this.scroll).h(H[rows[i].kind]) : el;
     const visible = (i) => !fixed || (tops[i] + H[rows[i].kind] > this.scroll && tops[i] < this.scroll + height);
 
+    const logos = shared("space.logos") ?? {};
     const row = (r) => {
       if (r.kind === "head") {
         return h_flex()
@@ -150,7 +151,8 @@ export default class AgentPicker extends View {
           .text_size(11)
           .font_semibold()
           .text_color(t.dim)
-          .child(h_flex().size(18).rounded(5).bg(spaceColor(t, r.w)).items_center().justify_center().text_size(10.5).font_bold().text_color("#ffffff").child([...r.w.name][0]?.toUpperCase() ?? "?"))
+          // Its repo's logo (neon-spaces finds them), else its color and initial.
+          .child(logos[r.w.id] ? image(logos[r.w.id]).size(18).flex_none().rounded(5) : h_flex().size(18).rounded(5).bg(spaceColor(t, r.w)).items_center().justify_center().text_size(10.5).font_bold().text_color("#ffffff").child([...r.w.name][0]?.toUpperCase() ?? "?"))
           .child(r.w.name);
       }
       const a = r.a;

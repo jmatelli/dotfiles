@@ -6,9 +6,9 @@
 // its first terminal is in now, only where unusual: branch, ahead/behind. Agent state lives in the agents list, not here. Click to
 // switch, right-click for its menu, drag to reorder.
 
-import { View, div, svg } from "gpui-kit";
+import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { spaces, machines, panes, run, openOverlay, exec, hc, theme, shared, setShared, watchFolder, window, layout } from "herdr";
+import { spaces, machines, panes, run, openOverlay, exec, hc, theme, shared, setShared, watchFolder, window, layout, appHome, checking } from "herdr";
 
 function find(node, id) {
   if (node?.id === id) return node;
@@ -42,6 +42,35 @@ const base = (path) => path.replace(/\/+$/, "").split("/").pop();
 const FALLBACK = 60000;
 
 
+// A space's avatar: its repo's own logo, found among the repo's tracked files.
+// Square app icons first (a wordmark gets lost at 14px), then favicons, then
+// logos; the biggest size of a set, then the one nearest the space's folder.
+// Only local repos: image() reads from the app's folder, so the pick is copied
+// to LOGOS, under a name made from the repo's path (shared "space.logos" gives
+// the picker the same file, by space id).
+const LOGOS = "data/space-logos";
+const LOGO_GLOBS = ["*logo*.svg", "*logo*.png", "icon.svg", "icon.png", "favicon*.svg", "favicon*.png", "apple-touch-icon*.png", "app-icon*.png", "appicon*.png", "adaptive-icon.png"]
+  .map((g) => `:(top,glob,icase)**/${g}`);
+// "logo" as a word of its own: not ecology.png. Names matching none are dropped.
+const LOGO_RANK = [/^apple-touch-icon/, /^app-?icon/, /^icon\./, /^favicon.*\.svg$/, /^favicon/, /^adaptive-icon/, /^logo\./, /(^|[^a-z])logo/];
+// Not a project's face: other people's files, splash screens, mail headers,
+// and the variants meant for some other background.
+const NOT_LOGO_DIR = /(^|\/)(node_modules|vendor|third_party|tests?|__tests__|fixtures?|e?mails?|drawable[^/]*|mipmap[^/]*)\//i;
+const NOT_LOGO_NAME = /splash|dark|tinted|monochrome|white|black/i;
+
+// The candidates, best first (findLogo takes the first one it can copy).
+export function rankLogos(files, prefix) {
+  const rank = (f) => LOGO_RANK.findIndex((re) => re.test(base(f).toLowerCase()));
+  const px = (f) => Math.max(0, ...(base(f).match(/\d+/g) ?? []).map(Number));
+  const near = (f) => (prefix && f.startsWith(prefix) ? 0 : 1);
+  return files
+    .filter((f) => f && rank(f) !== -1 && !NOT_LOGO_DIR.test(f) && !NOT_LOGO_NAME.test(base(f)))
+    .sort((a, b) => rank(a) - rank(b) || near(a) - near(b) || px(b) - px(a) || a.split("/").length - b.split("/").length || a.localeCompare(b));
+}
+
+// A short, stable tag for a path, so /a/b-c and /a/b/c don't share a file.
+const hash = (s) => [...s].reduce((h, c) => (Math.imul(h, 31) + c.charCodeAt(0)) >>> 0, 7).toString(36);
+
 // A space speaks up only when something in it needs you.
 export function glyph(status) {
   return status === "blocked" || status === "done" ? "●" : "·";
@@ -61,6 +90,7 @@ export default class Spaces extends View {
     this.ready = {}; // machine -> its layout was readable at the last look
     this.at = {}; // space -> its where() at the last look
     this.watching = new Set(); // local repos' git folders
+    this.logos = {}; // a checkout's top -> its logo's copy (findLogo), null: none
     // Spaces made while this runs wait (at most a moment) for their git, so a
     // worktree appears under its repo instead of jumping there.
     this.shown = new Set(spaces().map((s) => s.id));
@@ -224,14 +254,69 @@ export default class Spaces extends View {
       ]);
       const name = repo.endsWith("/.git") ? base(repo.slice(0, -5)) : base(repo).replace(/\.git$/, "");
       const [ahead, behind] = counts.code === 0 ? counts.stdout.trim().split(/\s+/).map(Number) : [0, 0];
-      const info = { name, branch: branch.code === 0 ? branch.stdout.trim().replace(/^refs\/heads\//, "") : "(detached)", ahead, behind, repo: JSON.stringify([on, repo]), linked: repo !== `${top}/.git` };
+      const info = { name, branch: branch.code === 0 ? branch.stdout.trim().replace(/^refs\/heads\//, "") : "(detached)", ahead, behind, repo: JSON.stringify([on, repo]), linked: repo !== `${top}/.git`, top };
       this.git[key] = info;
-      if (!on) this.watch(repo, cx);
+      if (!on) {
+        this.watch(repo, cx);
+        this.findLogo(top, cwd, cx);
+      }
     } catch {
       // Couldn't ask (the machine is away): keep what it showed, look again later.
       this.git[key] ??= null;
       this.unsure.add(key);
     }
+  }
+
+  // At each look at the checkout's git (see rankLogos); this.logos[top]: its
+  // copy's path in the app's folder, null when it has none. The copy's name
+  // carries the file's content, so a redrawn logo is a new path: image() keeps
+  // pictures by path and would go on showing the old one.
+  findLogo(top, cwd, cx) {
+    if (checking()) return;
+    this.findingLogo ??= new Set();
+    if (this.findingLogo.has(top)) return;
+    this.findingLogo.add(top);
+    if (!(top in this.logos)) this.logos[top] = null;
+    cx.spawn(async (cx) => {
+      try {
+        const r = await exec("git", ["ls-files", "-z", "--", ...LOGO_GLOBS], { cwd: top });
+        const prefix = cwd.startsWith(`${top}/`) ? `${cwd.slice(top.length + 1)}/` : "";
+        if (r.code !== 0) return;
+        const stem = `${base(top).replace(/[^A-Za-z0-9._-]+/g, "-")}-${hash(top)}`;
+        // Tracked but deleted on disk: hash-object fails, so the next one.
+        for (const pick of rankLogos(r.stdout.split("\0"), prefix)) {
+          const blob = await exec("git", ["hash-object", "--", pick], { cwd: top });
+          if (blob.code !== 0) continue;
+          const name = `${stem}-${blob.stdout.trim().slice(0, 10)}${pick.slice(pick.lastIndexOf(".")).toLowerCase()}`;
+          const to = `${LOGOS}/${name}`;
+          if (this.logos[top] === to) return;
+          await exec("mkdir", ["-p", `${appHome()}/${LOGOS}`]);
+          if ((await exec("cp", ["-f", `${top}/${pick}`, `${appHome()}/${to}`])).code !== 0) continue;
+          // Its earlier copies (an older drawing, the name before the content tag).
+          await exec("find", [`${appHome()}/${LOGOS}`, "-maxdepth", "1", "-type", "f", "-name", `${stem}*`, "!", "-name", name, "-delete"]);
+          this.logos[top] = to;
+          cx.notify();
+          return;
+        }
+        // None left (the logo was removed from the repo).
+        if (this.logos[top]) {
+          this.logos[top] = null;
+          cx.notify();
+        }
+      } catch {} finally {
+        this.findingLogo.delete(top);
+      }
+    });
+  }
+
+  // Where a checkout's logo is (for image()), or null. Only this computer's:
+  // a remote checkout at the same path is another repo.
+  logo(g) {
+    return (g && !JSON.parse(g.repo)[0] && this.logos[g.top]) || null;
+  }
+
+  logoOf(w, ps) {
+    return this.logo(this.git[where(w, ps)]);
   }
 
   watch(repo, cx) {
@@ -394,6 +479,7 @@ export default class Spaces extends View {
     const fromIndex = this.pressed === null ? -1 : spaces().findIndex(s => s.id === this.pressed);
     // Its place in spaces(), which ctrl-1..9 selects (keys.json), as tabs show theirs.
     const index = spaces().findIndex(s => s.id === w.id) + 1;
+    const logo = this.logo(g);
     return v_flex()
       .relative()
       .id(`space-${w.id}`)
@@ -439,12 +525,16 @@ export default class Spaces extends View {
           .gap(5)
           .items_center()
           .when(Boolean(tree), el => el.pl(12).child(svg("mods/workspace-chrome/branch.svg").size(12)))
+          // An empty slot when another space has one, so the names line up.
+          .when(Object.values(this.logos).some(Boolean), el => el.child(logo ? image(logo).size(14).flex_none().rounded(3) : div().size(14).flex_none()))
           .child(div().flex_shrink(0).max_w(170).truncate().child(`${index} ${w.name}`))
           .child(g ? this.gitTail(g, tree, w.name, t, on) : div().flex_1()),
       );
   }
 
-  compact({ w, i }, t) {
+  // The rail: the logo, else the space's number.
+  compact({ w, i, g }, t) {
+    const logo = this.logo(g);
     return railCell(h_flex()
       .id(`space-${w.id}`)
       .relative()
@@ -456,7 +546,7 @@ export default class Spaces extends View {
       .when(w.active, (el) => el.bg(t.selected))
       .when(!w.active, (el) => el.hover((s) => s.bg(t.hover)))
       .on_click(() => run("space.select", { id: w.id }))
-      .child(div().text_color(w.active ? t.foreground : t.muted).child(String(i + 1)))
+      .child(logo ? image(logo).size(16).flex_none().rounded(3) : div().text_color(w.active ? t.foreground : t.muted).child(String(i + 1)))
       .child(div().absolute().right(5).text_color(tone(t, w.status)).child(glyph(w.status))));
   }
 
@@ -475,6 +565,10 @@ export default class Spaces extends View {
       changed = true;
     }
     if (changed) setShared("space.colors", kept);
+    // The picker (neon-space-picker) shows the same logos.
+    const ps = panes();
+    const logos = Object.fromEntries(sp.map((s) => [s.id, this.logoOf(s, ps)]).filter(([, l]) => l));
+    if (JSON.stringify(logos) !== JSON.stringify(shared("space.logos") ?? {})) setShared("space.logos", logos);
     return v_flex().size_full().min_h(0).bg("#0d0e1680").font_family(NEON.font).text_size(12.5)
       .child(h_flex().h(31).pl(16).pr(10).items_center().justify_between().text_size(11.5).text_color(NEON.soft)
         .when(collapsed, el => el.pl(0).pr(0).justify_center())

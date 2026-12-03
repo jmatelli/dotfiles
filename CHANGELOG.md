@@ -19,6 +19,10 @@ Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   per space, last focused first, like tmux's choose-session. Enter goes back to
   the tab and pane you last had focused there. ctrl+b w and cmd+p still open
   the Go to… palette with every tab.
+- **Herdr space logos**: each space shows its repo's own logo, found among
+  the repo's tracked files (app icons first, then favicons, then logos), in
+  the spaces list, its rail and both pickers; spaces without one keep their
+  number or initial. Local repos only.
 - **Herdr `neon-agent-picker`** (cmd+shift+i): a Go to… palette with every
   agent, grouped by space: spaces with a done agent first, then a blocked
   one, then a working one, then idle spaces (sidebar order among equals).
