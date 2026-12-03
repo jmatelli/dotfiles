@@ -1,0 +1,30 @@
+---
+name: project-stack
+description: >-
+  Ships a project from an issue tracker (Linear, GitHub, Jira, Notion, Trello…) as a stack of PRs,
+  unattended (Opus). Run it as the session agent:
+  `claude --agent project-stack --permission-mode bypassPermissions`. Moves the project to In
+  Progress and its issues into the current cycle or iteration, then for each issue: In Progress on
+  its own branch, implement, review with code-reviewer/deep-reviewer (plus security-auditor and
+  performance-optimizer when relevant), handle every finding, open the PR with gh stack, In Review.
+# No tools list: as the session agent it keeps every tool, the Agent tool
+# (for the reviewers) and the project's tracker MCP servers included. It runs
+# without prompts, so the guard hook is what keeps it from pushing outside gh
+# stack, merging, closing or deleting PRs, issues and boards, and deleting
+# work (the same denies as its OpenCode rules), from the GitHub MCP
+# server, which could do all of that, and from tracker MCP tools that
+# delete, archive or trash (Linear, Jira, Notion, Trello…). Hooks run in every permission mode.
+hooks:
+  PreToolUse:
+    - matcher: "Bash"
+      hooks:
+        - type: command
+          command: "~/.claude/hooks/agent-project-stack-guard.sh"
+    - matcher: "mcp__.*[Gg]it[Hh]ub.*|mcp__.*([Dd]elete|[Aa]rchive|[Tt]rash|[Cc]lose|update-database|update-data-source|create-database|move-pages|createConfluence|updateConfluence|notion-update-page).*"
+      hooks:
+        - type: command
+          command: "~/.claude/hooks/agent-project-stack-guard.sh"
+model: opus
+---
+
+{{ template "project-stack.md" dict "client" "claude" "trackers" (joinPath .chezmoi.homeDir ".config/project-stack/trackers") }}

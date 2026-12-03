@@ -341,6 +341,51 @@ against mistakes; they aren't a sandbox: the shell can still write files
 other ways, and a page it browses could steer it. Its prompt keeps it on
 local and dev environments, never production.
 
+**Issue-tracker agent**: **project-stack** (Opus) ships a project as a stack
+of PRs without asking you anything. The project can come from Linear, GitHub
+(a parent issue and its sub-issues, a Projects board, a milestone or a
+label), Jira (an epic, a version, a component or a label), Notion (a project
+page and its related tasks, or a tasks database) or Trello (a board, a list
+or a label), through each one's MCP server or CLI; any other tracker with an
+MCP server or a CLI is mapped by meaning. What each step means in each
+tracker lives in a guide it reads once it knows the tracker,
+`~/.config/project-stack/trackers/<tracker>.md`; adding a tracker is adding
+a guide. It moves the project to In Progress and its open issues into the
+current cycle (a board's current iteration on GitHub), then takes the issues
+one by one (blockers first). For each one it marks the issue In Progress
+(Linear state; on GitHub, assigned to you and the board's Status), creates
+its branch (Linear's branch name, or `<number>-<slug>`) with `gh stack
+init`/`gh stack add`, implements it with tests, runs the reviewers
+(code-reviewer or deep-reviewer, plus security-auditor and
+performance-optimizer when the diff calls for them) on that branch's diff
+only, then fixes, files as a follow-up issue, or declines with a reason
+every finding. It then opens the PR on the previous branch with `gh stack
+submit` and marks the issue In Review. It stops for you only if `gh stack`
+(`github/gh-stack`) is missing, the checkout has uncommitted changes, the
+project needs the Linear MCP server or `gh`'s `project` scope (`gh auth
+refresh -s project`) and lacks it, or the name matches several projects (it
+asks which). Started without a project, it shortlists the most urgent and
+valuable ones (due dates, health, Urgent/High issues, current cycle, what
+they block) and asks you to pick. It halts early if an issue proves
+impossible once its branch is in the stack (`gh stack` can't drop a branch
+without its TUI), and leaves that branch unpushed for you. Checks that
+already fail on the trunk are recorded first and left alone; follow-ups get
+the `project-stack-follow-up` label, which keeps them out of later runs.
+Rerun on the same project, it syncs the stack and picks it up where it left
+off. It never pushes outside `gh stack`, opens PRs outside `gh stack
+submit`, merges, closes or unstacks PRs, closes, deletes or transfers issues
+or boards, deletes, archives, trashes or closes anything in a tracker (or
+changes a Notion database, moves its pages or replaces a page's content),
+writes through `gh api` (GraphQL reads only), uses the GitHub MCP server,
+deletes branches or stashes, or skips commit hooks. In OpenCode it's a
+primary agent (Tab to it) whose rules deny those and allow `git commit`, so
+it never waits on a prompt. In Claude Code, run it as the session agent so
+it can start the reviewers: `claude --agent project-stack --permission-mode
+bypassPermissions`; its guard hook
+(`~/.claude/hooks/agent-project-stack-guard.sh`) blocks the same commands,
+since hooks run in every permission mode. `tests/agent-allowlist/` checks
+both. Its prompt is `.chezmoitemplates/project-stack.md`.
+
 **Two Claude accounts by folder**: under the projects folder,
 `~/.zsh.d/claude-accounts.zsh` points `CLAUDE_CONFIG_DIR` at `~/.claude-work`,
 with its own login and history; its settings, agents, hooks and plugins are

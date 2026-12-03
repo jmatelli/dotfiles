@@ -15,6 +15,21 @@ Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **project-stack agent** (OpenCode and Claude Code, Opus): ships a project
+  as a stack of PRs, unattended, from Linear, GitHub (parent issue, board,
+  milestone or label), Jira, Notion, Trello or any tracker with an MCP
+  server or CLI; per-tracker guides in `~/.config/project-stack/trackers/`.
+  Project to In Progress, issues into the current cycle or iteration, then
+  per issue: In Progress on its branch (`gh stack init`/`add`), implement,
+  review (code-reviewer/deep-reviewer, security-auditor and
+  performance-optimizer when relevant), handle every finding, `gh stack
+  submit`, In Review. Asks only to install `gh stack`, for `gh`'s `project`
+  scope, or which project when the name matches several or none was named
+  (then it shortlists the most urgent and valuable ones). Pushing outside
+  `gh stack`, merging, closing or unstacking PRs, closing or deleting issues
+  and boards, deleting, archiving, trashing or closing in a tracker, `gh
+  api` writes and deleting work are denied (OpenCode rules, a Claude Code
+  guard hook), and covered by `tests/agent-allowlist/`.
 - **Herdr `neon-space-picker`** (ctrl+b s, was the Go to… palette): one row
   per space, last focused first, like tmux's choose-session. Enter goes back to
   the tab and pane you last had focused there. ctrl+b w and cmd+p still open

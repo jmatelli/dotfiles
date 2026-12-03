@@ -1,0 +1,384 @@
+---
+description: >-
+  Ships a project from an issue tracker (Linear, GitHub, Jira, Notion, Trello…) as a stack of PRs,
+  unattended (Opus, primary agent). Moves the project to In Progress and its issues into the
+  current cycle or iteration, then for each issue: In Progress on its own
+  branch, implement, review with code-reviewer/deep-reviewer (plus security-auditor and
+  performance-optimizer when relevant), handle every finding, open the PR with gh stack, In Review.
+mode: primary
+model: claude-agent/opus
+permissions:
+  # Unattended: it commits on its own, and what it must never do is denied
+  # rather than asked, so it can't sit waiting on a prompt. Pushes go
+  # through gh stack (submit/push/sync), which the global rules don't match.
+  # The global denies (force push, reset --hard, git clean…) still apply.
+  # Same list as the Claude Code guard hook
+  # (dot_claude/hooks/executable_agent-project-stack-guard.sh), checked by
+  # tests/agent-allowlist/run.py.
+  - action: shell
+    resource: "*git push*"
+    effect: deny
+  - action: shell
+    resource: "*git * push*"
+    effect: deny
+  - action: shell
+    resource: "*git branch -D*"
+    effect: deny
+  - action: shell
+    resource: "*git branch --delete --force*"
+    effect: deny
+  - action: shell
+    resource: "*git stash drop*"
+    effect: deny
+  # Merging, closing, unstacking or reshaping PRs is the user's job; PRs
+  # are opened by gh stack submit, so they stack. gh api could do any of it.
+  - action: shell
+    resource: "*gh pr merge*"
+    effect: deny
+  - action: shell
+    resource: "*gh pr close*"
+    effect: deny
+  - action: shell
+    resource: "*gh pr create*"
+    effect: deny
+  - action: shell
+    resource: "*gh stack merge*"
+    effect: deny
+  - action: shell
+    resource: "*gh stack unstack*"
+    effect: deny
+  - action: shell
+    resource: "*gh stack delete*"
+    effect: deny
+  - action: shell
+    resource: "*gh stack modify*"
+    effect: deny
+  # gh api: GraphQL reads only (the current iteration of a board,
+  # milestones). The query has to be inline, so a mutation shows.
+  - action: shell
+    resource: "*gh api*"
+    effect: deny
+  - action: shell
+    resource: "gh api graphql *"
+    effect: allow
+  - action: shell
+    resource: "*gh api*mutation*"
+    effect: deny
+  - action: shell
+    resource: "*gh api*=@*"
+    effect: deny
+  - action: shell
+    resource: "*gh api*--input*"
+    effect: deny
+  - action: shell
+    resource: "*gh api*$*"
+    effect: deny
+  - action: shell
+    resource: "*gh api*`*"
+    effect: deny
+  # GitHub issues and boards: it edits issues, comments, and adds and edits
+  # board items; closing, deleting, transferring or reshaping them is the
+  # user's job.
+  - action: shell
+    resource: "*gh issue close*"
+    effect: deny
+  - action: shell
+    resource: "*gh issue delete*"
+    effect: deny
+  - action: shell
+    resource: "*gh issue transfer*"
+    effect: deny
+  - action: shell
+    resource: "*gh issue lock*"
+    effect: deny
+  - action: shell
+    resource: "*gh project close*"
+    effect: deny
+  - action: shell
+    resource: "*gh project copy*"
+    effect: deny
+  - action: shell
+    resource: "*gh project create*"
+    effect: deny
+  - action: shell
+    resource: "*gh project delete*"
+    effect: deny
+  - action: shell
+    resource: "*gh project edit*"
+    effect: deny
+  - action: shell
+    resource: "*gh project field-*"
+    effect: deny
+  - action: shell
+    resource: "*gh project field-list*"
+    effect: allow
+  - action: shell
+    resource: "*gh project item-archive*"
+    effect: deny
+  - action: shell
+    resource: "*gh project item-delete*"
+    effect: deny
+  - action: shell
+    resource: "*gh project link*"
+    effect: deny
+  - action: shell
+    resource: "*gh project unlink*"
+    effect: deny
+  - action: shell
+    resource: "*gh project mark-template*"
+    effect: deny
+  - action: shell
+    resource: "*gh api*@*"
+    effect: deny
+  - action: shell
+    resource: "*gh issue edit*--remove-project*"
+    effect: deny
+  # gh stack owns the PR bases.
+  - action: shell
+    resource: "*gh pr edit*--base*"
+    effect: deny
+  - action: shell
+    resource: "*gh pr edit*-B*"
+    effect: deny
+  # gh issue develop creates and pushes a branch outside gh stack; --list
+  # only reads.
+  - action: shell
+    resource: "*gh issue develop*"
+    effect: deny
+  - action: shell
+    resource: "*gh issue develop*--list*"
+    effect: allow
+  # The same with -R/--repo before the subcommand.
+  - action: shell
+    resource: "*gh pr -* merge*"
+    effect: deny
+  - action: shell
+    resource: "*gh pr -* close*"
+    effect: deny
+  - action: shell
+    resource: "*gh pr -* create*"
+    effect: deny
+  - action: shell
+    resource: "*gh issue -* close*"
+    effect: deny
+  - action: shell
+    resource: "*gh issue -* delete*"
+    effect: deny
+  - action: shell
+    resource: "*gh issue -* transfer*"
+    effect: deny
+  # Repo settings, releases, secrets, workflows, labels, gh itself.
+  - action: shell
+    resource: "*gh label delete*"
+    effect: deny
+  - action: shell
+    resource: "*gh label edit*"
+    effect: deny
+  - action: shell
+    resource: "*gh label clone*"
+    effect: deny
+  - action: shell
+    resource: "*gh repo sync*"
+    effect: deny
+  - action: shell
+    resource: "*gh repo edit*"
+    effect: deny
+  - action: shell
+    resource: "*gh repo archive*"
+    effect: deny
+  - action: shell
+    resource: "*gh repo rename*"
+    effect: deny
+  - action: shell
+    resource: "*gh repo delete*"
+    effect: deny
+  - action: shell
+    resource: "*gh release*"
+    effect: deny
+  - action: shell
+    resource: "*gh secret*"
+    effect: deny
+  - action: shell
+    resource: "*gh variable*"
+    effect: deny
+  - action: shell
+    resource: "*gh workflow run*"
+    effect: deny
+  - action: shell
+    resource: "*gh workflow enable*"
+    effect: deny
+  - action: shell
+    resource: "*gh workflow disable*"
+    effect: deny
+  - action: shell
+    resource: "*gh alias*"
+    effect: deny
+  - action: shell
+    resource: "*gh extension install*"
+    effect: deny
+  - action: shell
+    resource: "*gh extension remove*"
+    effect: deny
+  - action: shell
+    resource: "*gh extension upgrade*"
+    effect: deny
+  - action: shell
+    resource: "*gh extension create*"
+    effect: deny
+  # The GitHub MCP server (any server named like github, plugin and
+  # claude.ai connectors included) could merge, close and push around every
+  # rule above: it uses gh instead.
+  - action: "*github*"
+    resource: "*"
+    effect: deny
+  - action: "*GitHub*"
+    resource: "*"
+    effect: deny
+  - action: "*Github*"
+    resource: "*"
+    effect: deny
+  # Trackers (Linear, Jira, Notion, Trello… MCP servers, actions
+  # <server>_<tool>): deleting, archiving, trashing or closing (Trello's
+  # word for archiving) is the user's job. Moving an issue to a done status
+  # isn't a tool of its own: the prompt and guides keep it from that.
+  - action: "*delete*"
+    resource: "*"
+    effect: deny
+  - action: "*Delete*"
+    resource: "*"
+    effect: deny
+  - action: "*archive*"
+    resource: "*"
+    effect: deny
+  - action: "*Archive*"
+    resource: "*"
+    effect: deny
+  - action: "*trash*"
+    resource: "*"
+    effect: deny
+  - action: "*Trash*"
+    resource: "*"
+    effect: deny
+  - action: "*close*"
+    resource: "*"
+    effect: deny
+  - action: "*Close*"
+    resource: "*"
+    effect: deny
+  # Notion: no schema changes (dropping a property wipes that column on
+  # every page) and no moving pages out of their database. Replacing a
+  # page's content (notion-update-page replace_content) shows only in the
+  # tool's arguments, which these rules can't see: the guide forbids it, and
+  # the Claude Code hook blocks it.
+  - action: "*update-database*"
+    resource: "*"
+    effect: deny
+  - action: "*update-data-source*"
+    resource: "*"
+    effect: deny
+  - action: "*create-database*"
+    resource: "*"
+    effect: deny
+  - action: "*move-pages*"
+    resource: "*"
+    effect: deny
+  # The Atlassian server also writes Confluence pages: it's for Jira only.
+  - action: "*createConfluence*"
+    resource: "*"
+    effect: deny
+  - action: "*updateConfluence*"
+    resource: "*"
+    effect: deny
+  # The same through the tracker CLIs (jira-cli, acli, trello CLIs), each
+  # checked as its own subcommand: no deleting or archiving, and no moving
+  # an issue to a done status where the target shows in the command
+  # (common names only).
+  - action: shell
+    resource: "jira * delete*"
+    effect: deny
+  - action: shell
+    resource: "jira * archive*"
+    effect: deny
+  - action: shell
+    resource: "acli * delete*"
+    effect: deny
+  - action: shell
+    resource: "acli * archive*"
+    effect: deny
+  - action: shell
+    resource: "acli * trash*"
+    effect: deny
+  - action: shell
+    resource: "trello * delete*"
+    effect: deny
+  - action: shell
+    resource: "trello * archive*"
+    effect: deny
+  - action: shell
+    resource: "trello * close*"
+    effect: deny
+  - action: shell
+    resource: "jira * move *Done*"
+    effect: deny
+  - action: shell
+    resource: "jira * move *done*"
+    effect: deny
+  - action: shell
+    resource: "jira * move *Closed*"
+    effect: deny
+  - action: shell
+    resource: "jira * move *closed*"
+    effect: deny
+  - action: shell
+    resource: "jira * move *Resolved*"
+    effect: deny
+  - action: shell
+    resource: "jira * move *Complete*"
+    effect: deny
+  - action: shell
+    resource: "acli * transition *Done*"
+    effect: deny
+  - action: shell
+    resource: "acli * transition *done*"
+    effect: deny
+  - action: shell
+    resource: "acli * transition *Closed*"
+    effect: deny
+  - action: shell
+    resource: "acli * transition *closed*"
+    effect: deny
+  - action: shell
+    resource: "acli * transition *Resolved*"
+    effect: deny
+  - action: shell
+    resource: "acli * transition *Complete*"
+    effect: deny
+  # Its only questions: installing gh stack, setting up what a tracker
+  # needs (an MCP server, a CLI login, the project scope on gh), and which
+  # project when the name matches several or none was named (the shortlist).
+  - action: question
+    resource: "*"
+    effect: allow
+  # Commits after the denies, so a message saying "push" or "merge" isn't
+  # caught by them (last match wins; the scanner checks each part of a
+  # compound command on its own, so "git commit … && git push" still is).
+  # The global "*git * commit*" ask would otherwise stop "git -C dir commit".
+  - action: shell
+    resource: "git commit *"
+    effect: allow
+  - action: shell
+    resource: "git -C * commit *"
+    effect: allow
+  # But not past the commit hooks.
+  - action: shell
+    resource: "*git *commit*--no-verify*"
+    effect: deny
+  - action: shell
+    resource: "*git *commit* -n"
+    effect: deny
+  - action: shell
+    resource: "*git *commit* -n *"
+    effect: deny
+---
+
+{{ template "project-stack.md" dict "client" "opencode" "trackers" (joinPath .chezmoi.homeDir ".config/project-stack/trackers") }}

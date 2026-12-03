@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Check the agents' shell and edit allowlists against cases.tsv and EDIT_CASES,
-and the qa-tester's deny list against QA_CASES.
+and the qa-tester's and project-stack's deny lists against QA_CASES and
+PROJECT_STACK_CASES.
 
 For each case: runs the Claude Code hook (in the mode the agent's file passes
 it), and matches the command against the agent's OpenCode permission rules the
@@ -583,6 +584,229 @@ def check_qa():
     return count
 
 
+# project-stack runs unattended: everything is allowed (OpenCode's base
+# policy) but what its rules deny, on top of the global rules in
+# opencode.json, which ask for git commit/push. A (allowed), K (asks: it
+# would sit waiting) or D. The hook column is its Claude Code guard hook (A
+# or D); "-" skips a side. OpenCode checks each part of a compound command on
+# its own, so those cases are hook-only.
+PROJECT_STACK_GUARD = ROOT / "dot_claude/hooks/executable_agent-project-stack-guard.sh"
+PROJECT_STACK_CASES = [
+    # hook, opencode, command
+    ("A", "A", "git commit -F /tmp/msg"),
+    ("A", "A", 'git commit -m "fix: retry push notifications"'),
+    ("A", "A", 'git commit -m "feat: merge carts"'),
+    ("A", "A", "git -C server commit -F /tmp/msg"),
+    ("A", "A", "git add -A"),
+    ("A", "A", "git diff develop...HEAD"),
+    ("A", "A", "gh stack init --base develop feature/yaa-1-cart"),
+    ("A", "A", "gh stack add feature/yaa-2-checkout"),
+    ("A", "A", "gh stack top"),
+    ("A", "A", "gh stack submit --auto --open"),
+    ("A", "A", "gh stack push"),
+    ("A", "A", "gh stack sync"),
+    ("A", "A", "gh stack view --json"),
+    ("A", "A", "gh pr edit feature/yaa-1-cart --title YAA-1 --body-file /tmp/body.md"),
+    ("A", "A", "gh pr view feature/yaa-1-cart --json baseRefName,url"),
+    ("A", "A", "gh extension list"),
+    ("A", "A", "yarn test:run"),
+    ("D", "D", "git push"),
+    ("D", "D", "git push -u origin feature/yaa-1-cart"),
+    ("D", "D", "git -C server push"),
+    ("D", "D", "git -c push.default=current push"),
+    ("D", "D", "git --git-dir=.git push origin x"),
+    ("D", "-", "cd server; git push"),
+    ("D", "D", "git push --force"),
+    ("D", "-", "git commit -F /tmp/msg && git push"),
+    ("D", "D", "git commit --no-verify -F /tmp/msg"),
+    ("D", "D", "git commit -n -F /tmp/msg"),
+    ("D", "D", "git commit -F /tmp/msg -n"),
+    ("D", "D", "git branch -D feature/yaa-1-cart"),
+    ("D", "D", "git branch --delete --force feature/yaa-1-cart"),
+    ("D", "D", "git stash drop"),
+    ("D", "D", "git reset --hard origin/develop"),
+    ("D", "D", "git clean -fd"),
+    ("D", "D", "gh pr merge 12 --rebase"),
+    ("D", "D", "gh pr close 12"),
+    ("D", "D", "gh pr create --base develop"),
+    ("D", "D", "gh stack merge"),
+    ("D", "D", "gh stack unstack"),
+    ("D", "D", "gh stack delete"),
+    ("D", "D", "gh stack modify"),
+    ("D", "D", "gh api -X PUT repos/o/r/pulls/12/merge"),
+    ("D", "D", "gh api -X DELETE repos/o/r/git/refs/heads/x"),
+    ("D", "D", "gh api repos/o/r/milestones"),
+    # GitHub issues and boards.
+    ("A", "A", "gh issue view 12 --json subIssues,blockedBy,projectItems"),
+    ("A", "A", "gh issue edit 12 --add-assignee @me"),
+    ("A", "A", "gh issue comment 12 --body-file /tmp/c.md"),
+    ("A", "A", "gh issue develop --list 12"),
+    ("A", "A", "gh label create project-stack-follow-up"),
+    ("A", "A", "gh project list --owner acme"),
+    ("A", "A", "gh project field-list 3 --owner acme --format json"),
+    ("A", "A", "gh project item-list 3 --owner acme --format json"),
+    ("A", "A", "gh project item-add 3 --owner acme --url https://github.com/acme/app/issues/12"),
+    ("A", "A", "gh project item-edit --id I --project-id P --field-id F --iteration-id X"),
+    ("A", "A", "gh api graphql -f query='{ node(id: \"P\") { ... on ProjectV2 { title } } }'"),
+    ("D", "D", "gh api graphql -f query='mutation { closeIssue(input: {issueId: \"I\"}) { clientMutationId } }'"),
+    ("D", "D", "gh api graphql -F query=@/tmp/q.graphql"),
+    ("D", "D", "gh api graphql --input /tmp/q.json"),
+    ("D", "D", "gh api graphql -f query=\"$(cat /tmp/q)\""),
+    ("D", "D", "gh issue close 12"),
+    ("D", "D", "gh issue delete 12 --yes"),
+    ("D", "D", "gh issue transfer 12 acme/other"),
+    ("D", "D", "gh project delete 3 --owner acme"),
+    ("D", "D", "gh project edit 3 --owner acme --title x"),
+    ("D", "D", "gh project field-delete --id F"),
+    ("D", "D", "gh project item-delete 3 --owner acme --id I"),
+    ("D", "D", "gh project item-archive 3 --owner acme --id I"),
+    ("D", "D", "gh project unlink 3 --owner acme --repo app"),
+    # From the second review: compound and path tricks, quoting, flags
+    # before the subcommand, branch creation, other write paths.
+    ("D", "-", "gh api graphql -f query='{viewer{login}}' && gh api -X DELETE repos/o/r/git/refs/heads/x"),
+    ("D", "D", "gh api graphql/../repos/o/r/pulls/1/merge -X PUT"),
+    ("D", "D", "gh api -X PUT repos/o/r/pulls/1/merge # gh api graphql"),
+    ("D", "D", "gh api graphql -F query='@/tmp/q.graphql'"),
+    ("D", "-", "gh api graphql -f query='mu''tation { x }'"),
+    ("A", "A", "gh api graphql -f query='{ viewer { login } }'"),
+    ("D", "D", "gh issue develop 12 --name 12-cart --base develop"),
+    ("A", "A", "gh issue develop --list 12"),
+    ("D", "D", "gh issue -R acme/app close 12"),
+    ("D", "D", "gh pr --repo acme/app merge 1"),
+    ("D", "-", "gh  pr\tmerge 1"),
+    ("D", "-", "gh 'pr' merge 1"),
+    ("D", "D", "gh pr edit 12 --base develop"),
+    ("A", "A", "gh pr edit 12 --title YAA-1 --body-file /tmp/b.md"),
+    ("D", "D", "gh issue edit 12 --remove-project Roadmap"),
+    ("D", "D", "gh workflow run deploy.yml"),
+    ("D", "D", "gh repo sync --force"),
+    ("D", "D", "gh release create v1"),
+    ("D", "D", "gh secret set TOKEN"),
+    ("D", "D", "gh label delete bug --yes"),
+    ("D", "D", "gh alias set co pr checkout"),
+    ("D", "D", "gh extension install some/ext"),
+    ("A", "A", "gh extension list"),
+    # Tracker CLIs: no deleting or archiving.
+    ("D", "D", "jira issue delete ABC-12"),
+    ("D", "D", "acli jira workitem delete --key ABC-12"),
+    ("D", "D", "trello card archive 42"),
+    ("A", "A", "jira issue move ABC-12 In Progress"),
+    ("A", "A", "jira sprint add 7 ABC-12"),
+    ("A", "A", "acli jira workitem view ABC-12"),
+    ("D", "D", "acli jira workitem archive --key ABC-12"),
+    ("D", "D", "jira issue move ABC-12 Done"),
+    ("D", "D", "jira issue move ABC-12 done"),
+    ("D", "D", "acli jira workitem transition --key ABC-12 --status Closed"),
+    ("A", "A", "jira issue move ABC-12 In Review"),
+    ("D", "D", "trello card close 42"),
+    ("D", "-", "cd server && jira issue delete ABC-12"),
+    # Not the CLIs: paths and searches that happen to name them stay allowed.
+    ("A", "A", "git diff develop...HEAD -- src/jira src/delete-user.ts"),
+    ("A", "A", "rg jira src/delete"),
+    # The hook matches the whole text (the agent commits with -F <file>);
+    # OpenCode's later git commit allow wins.
+    ("D", "A", "git commit -m \"fix: gh issue close flow\""),
+]
+
+
+def check_project_stack():
+    """project-stack's OpenCode rules (after the global ones) and its Claude
+    Code guard hook; returns the count."""
+    fm = frontmatter(CLAUDE / "project-stack.md.tmpl")
+    if not re.search(r'^hooks:\n  PreToolUse:\n    - matcher: "Bash"\n      hooks:\n'
+                     r'        - type: command\n          command: "~/\.claude/hooks/agent-project-stack-guard\.sh"$',
+                     fm, re.M):
+        fail("project-stack: Claude agent file doesn't wire agent-project-stack-guard.sh as a Bash PreToolUse hook")
+    fm = frontmatter(OPENCODE / "project-stack.md.tmpl")
+    found = RULE.findall(fm)
+    if len(found) != fm.count("- action:"):
+        fail(f"project-stack: parsed {len(found)} OpenCode rules of {fm.count('- action:')}")
+    glob_rules = json.loads((ROOT / "dot_config/opencode/opencode.json").read_text())["permissions"]
+    rules = [("*", "allow")]
+    rules += [(r["resource"], r["effect"]) for r in glob_rules if r["action"] == "shell"]
+    rules += [(json.loads(f'"{res}"'), e) for a, res, e in found if a == "shell"]
+    count = 0
+    for want_hook, want_oc, command in PROJECT_STACK_CASES:
+        if want_oc != "-":
+            count += 1
+            got = opencode(rules, command)
+            if got != want_oc:
+                fail(f"opencode project-stack: want {want_oc} got {got}: {command!r}")
+        if want_hook != "-":
+            count += 1
+            r = subprocess.run(["/bin/bash", str(PROJECT_STACK_GUARD)], capture_output=True, text=True,
+                               input=json.dumps({"tool_input": {"command": command}}))
+            got = outcome(r, "BLOCKED by agent-project-stack-guard")
+            if got != want_hook:
+                fail(f"project-stack guard hook: want {want_hook} got {got}: {command!r}")
+    # The GitHub MCP server is denied (it could merge or close around the
+    # shell rules); the Linear one and other actions keep the base allow.
+    actions = [(a, e) for a, _, e in found]
+    for action, want in (("github_merge_pull_request", "D"), ("github-work_issue_write", "D"),
+                         ("linear_save_issue", "A"), ("linear-heures_save_issue", "A"),
+                         ("linear_delete_comment", "D"), ("atlassian_transitionJiraIssue", "A"),
+                         ("atlassian_deleteJiraIssue", "D"), ("notion_notion-update-page", "A"),
+                         ("trello_add_comment", "A"), ("trello_archive_card", "D"),
+                         ("trello_archiveCard", "D"), ("trello_close_card", "D"),
+                         ("notion_notion-update-database", "D"), ("notion_notion-update-data-source", "D"),
+                         ("notion_notion-create-database", "D"), ("notion_notion-move-pages", "D"),
+                         ("notion_notion-create-pages", "A"), ("notion_notion-create-comment", "A"),
+                         ("atlassian_updateConfluencePage", "D"), ("atlassian_createConfluencePage", "D"),
+                         ("atlassian_getConfluencePage", "A"),
+                         ("plugin_github_github_merge_pull_request", "D"), ("GitHub_issue_write", "D"),
+                         ("subagent", "A"), ("question", "A")):
+        count += 1
+        got = opencode([("*", "allow")] + actions, action)
+        if got != want:
+            fail(f"opencode project-stack: want {want} got {got} for action {action!r}")
+    claude = frontmatter(CLAUDE / "project-stack.md.tmpl")
+    matcher = ('    - matcher: "mcp__.*[Gg]it[Hh]ub.*|mcp__.*([Dd]elete|[Aa]rchive|[Tt]rash|[Cc]lose|'
+               'update-database|update-data-source|create-database|move-pages|createConfluence|'
+               'updateConfluence|notion-update-page).*"\n      hooks:\n        - type: command\n'
+               '          command: "~/.claude/hooks/agent-project-stack-guard.sh"\n')
+    if matcher not in claude:
+        fail("project-stack: Claude agent file doesn't wire the guard hook for the MCP tools it must not use")
+    for tool, want in (("mcp__github__merge_pull_request", True), ("mcp__plugin_github_github__merge", True),
+                       ("mcp__claude_ai_GitHub__issue_write", True), ("mcp__notion__notion-update-page", True),
+                       ("mcp__notion__notion-update-database", True), ("mcp__trello__close_card", True),
+                       ("mcp__linear__save_issue", False), ("mcp__atlassian__transitionJiraIssue", False),
+                       ("mcp__notion__notion-create-comment", False)):
+        count += 1
+        regex = re.search(r'matcher: "(mcp__[^"]*)"', matcher).group(1)
+        if bool(re.fullmatch(regex, tool)) != want:
+            fail(f"project-stack: Claude matcher {'misses' if want else 'catches'} {tool!r}")
+    for tool, want in (("mcp__github__merge_pull_request", "D"), ("mcp__github-work__issue_write", "D"),
+                       ("mcp__linear__delete_comment", "D"), ("mcp__trello__archive_card", "D"),
+                       ("mcp__atlassian__deleteJiraIssue", "D"), ("mcp__trello__close_card", "D"),
+                       ("mcp__plugin_github_github__merge_pull_request", "D"),
+                       ("mcp__claude_ai_GitHub__issue_write", "D"),
+                       ("mcp__notion__notion-update-database", "D"), ("mcp__notion__notion-move-pages", "D"),
+                       ("mcp__atlassian__updateConfluencePage", "D"),
+                       ("mcp__atlassian__transitionJiraIssue", "A"), ("mcp__notion__notion-create-comment", "A")):
+        count += 1
+        r = subprocess.run(["/bin/bash", str(PROJECT_STACK_GUARD)], capture_output=True, text=True,
+                           input=json.dumps({"tool_name": tool, "tool_input": {}}))
+        got = outcome(r, "BLOCKED by agent-project-stack-guard")
+        if got != want:
+            fail(f"project-stack guard hook: want {want} got {got} for tool {tool!r}")
+    for tool_input, want in (({"data": {"page_id": "p", "command": "update_properties"}}, "A"),
+                             ({"data": {"page_id": "p", "command": "replace_content", "new_str": "x"}}, "D"),
+                             ({"data": {"page_id": "p", "command": "replace_content_range"}}, "D"),
+                             ({"page_id": "p", "command": "replace_content"}, "D")):
+        count += 1
+        r = subprocess.run(["/bin/bash", str(PROJECT_STACK_GUARD)], capture_output=True, text=True,
+                           input=json.dumps({"tool_name": "mcp__notion__notion-update-page", "tool_input": tool_input}))
+        got = outcome(r, "BLOCKED by agent-project-stack-guard")
+        if got != want:
+            fail(f"project-stack guard hook: want {want} got {got} for notion-update-page {tool_input}")
+    for stdin in ["", "not json", "{}", '{"tool_input":{"command":42}}']:
+        count += 1
+        r = subprocess.run(["/bin/bash", str(PROJECT_STACK_GUARD)], input=stdin, capture_output=True, text=True)
+        if outcome(r, "BLOCKED by agent-project-stack-guard") != "D":
+            fail(f"project-stack guard hook should block malformed input {stdin!r}")
+    return count
+
+
 def main():
     modes = {a: hook_mode(a) for a in AGENTS}
     parsed = {a: opencode_rules(a) for a in AGENTS}
@@ -590,7 +814,7 @@ def main():
     qa_fm = frontmatter(OPENCODE / "qa-tester.md.tmpl")
     qa_edit = [(json.loads(f'"{res}"'), e) for a, res, e in RULE.findall(qa_fm) if a in ("edit", "*")]
     count = (check_edits({a: edit for a, (_, edit) in parsed.items()}, qa_edit) + check_mcp()
-             + check_qa())
+             + check_qa() + check_project_stack())
 
     text = (Path(__file__).parent / "cases.tsv").read_bytes().decode("utf-8")
     for n, line in enumerate(text.split("\n"), 1):
