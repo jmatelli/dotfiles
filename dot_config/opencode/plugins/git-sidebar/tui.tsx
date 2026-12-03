@@ -4,7 +4,8 @@
 //
 //   ◆ TECH-123 Some issue title       In Progress
 //   ● #123 feat: some change  2 unresolved  approved
-//   EAS ● android preview ● ios preview
+//   EAS production ● android ● ios ● s700
+//       preview    ● s700
 //   ↑2 ↓1 vs develop · 3 changed
 //   ~/project:feature/YAA-123-some-change        ← built-in footer
 //
@@ -20,8 +21,9 @@
 // The disk is the PR's CI state: green passed, yellow in progress, red failed,
 // purple merged (muted when there are no checks or the PR is closed), followed
 // by the number of unresolved review threads. Clicking the PR line opens it in
-// the browser. The EAS line (repos with mobile/eas.json or eas.json) shows the
-// latest Expo build of the branch per platform, same colors; click to open.
+// the browser. The EAS lines (repos with mobile/eas.json or eas.json) show the
+// latest Expo build of the branch per platform and profile, a line per kind
+// (the profile eas.json's `extends` leads to), same colors; click to open.
 // Ahead/behind uses local refs only (no fetch), against the PR's base, else
 // master for hotfix/*, else develop, else origin/HEAD.
 //
@@ -31,7 +33,7 @@
 import { Plugin } from "@opencode/plugin/tui"
 import { For, Show, createEffect, createSignal, on, onCleanup } from "solid-js"
 import { execFile } from "node:child_process"
-import { stat } from "node:fs/promises"
+import { readFile, stat } from "node:fs/promises"
 import { dirname, join } from "node:path"
 
 const GIT_POLL_MS = 10 * 1000
@@ -51,7 +53,51 @@ const DIM = "#565f89"
 
 type CI = "passed" | "pending" | "failed" | "merged" | "closed" | "none"
 type PR = { number: number; title: string; url: string; ci: CI; label?: string; base: string; unresolved?: number }
-type Build = { platform: string; profile: string; status: CI; url: string; current: boolean }
+// kind: the profile its eas.json `extends` chain ends at (s700-preview →
+// preview); variant: what the profile adds to it ("s700"), "" for the kind's
+// own profile.
+type Build = { platform: string; profile: string; kind: string; variant: string; status: CI; url: string; current: boolean }
+
+// One line per kind (production, then preview, then the rest by name), each
+// with its builds: the kind's own per platform ("android", "ios"), then the
+// variants ("s700"; "s700 android" when the variant has several platforms).
+const KIND_ORDER = ["production", "preview"]
+function byKind(builds: Build[]) {
+  const kinds = [...new Set(builds.map((b) => b.kind))].sort((a, b) => {
+    const i = (k: string) => (KIND_ORDER.includes(k) ? KIND_ORDER.indexOf(k) : KIND_ORDER.length)
+    return i(a) - i(b) || a.localeCompare(b)
+  })
+  const width = Math.max(...kinds.map((k) => k.length))
+  return kinds.map((kind) => {
+    const mine = builds
+      .filter((b) => b.kind === kind)
+      .sort((a, b) => (a.variant ? 1 : 0) - (b.variant ? 1 : 0) || a.variant.localeCompare(b.variant) || a.platform.localeCompare(b.platform))
+    const platforms = (v: string) => mine.filter((b) => b.variant === v).length
+    return {
+      kind: kind.padEnd(width),
+      builds: mine.map((b) => ({ ...b, name: !b.variant ? b.platform : platforms(b.variant) > 1 ? `${b.variant} ${b.platform}` : b.variant })),
+    }
+  })
+}
+
+// Each build profile's kind and variant, from eas.json's `extends` chains.
+function profileKinds(profiles: Record<string, { extends?: string }>) {
+  return (profile: string) => {
+    const chain = [profile]
+    for (let up = profiles[profile]?.extends; typeof up === "string" && !chain.includes(up); up = profiles[up]?.extends)
+      chain.push(up)
+    const kind = chain[chain.length - 1]
+    if (kind === profile) return { kind, variant: "" }
+    // Strip the first ancestor that's an affix of the name: s700-preview
+    // extends preview extends base → "s700".
+    for (const up of chain.slice(1)) {
+      const k = up.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+      const variant = profile.replace(new RegExp(`^${k}[-_]|[-_]${k}$`), "")
+      if (variant && variant !== profile) return { kind, variant }
+    }
+    return { kind, variant: profile }
+  }
+}
 type Info = {
   branch?: string
   isDefault?: boolean
@@ -260,7 +306,8 @@ async function unresolvedThreads(dir: string, url: string): Promise<number | und
 
 // EAS builds of this branch: builds carry only a commit hash, so they're
 // matched against the branch's own commits (base..HEAD). Shows the latest
-// build per platform among the 50 newest builds of the project (eas's cap).
+// build per platform and profile among the 50 newest builds of the project
+// (eas's cap), with the profile's kind and variant from eas.json.
 // null: no EAS project or no build for the branch;
 // undefined: eas failed (offline, logged out…).
 const EAS_STATUS: Record<string, CI> = { FINISHED: "passed", ERRORED: "failed", CANCELED: "closed" }
@@ -297,12 +344,22 @@ async function fetchBuilds(dir: string, base?: string): Promise<Build[] | null |
   } catch {
     return undefined
   }
+  // Unreadable eas.json: every profile is its own kind.
+  let profiles: Record<string, { extends?: string }> = {}
+  try {
+    profiles = JSON.parse(await readFile(join(easDir, "eas.json"), "utf8")).build ?? {}
+  } catch {}
+  const kindOf = profileKinds(profiles)
+  // One per platform and profile: a project can build one platform with
+  // several profiles (android production and android s700), each its own build.
   const latest = new Map<string, Build>()
   for (const b of builds) {
-    if (!commits.has(b.gitCommitHash) || latest.has(b.platform)) continue // newest first
-    latest.set(b.platform, {
+    const key = `${b.platform}/${b.buildProfile}`
+    if (!commits.has(b.gitCommitHash) || latest.has(key)) continue // newest first
+    latest.set(key, {
       platform: String(b.platform).toLowerCase(),
-      profile: b.buildProfile,
+      profile: b.buildProfile ?? "other",
+      ...kindOf(typeof b.buildProfile === "string" ? b.buildProfile : "other"),
       status: EAS_STATUS[b.status] ?? "pending",
       url:
         b.project?.ownerAccount?.name && b.project?.slug
@@ -311,7 +368,7 @@ async function fetchBuilds(dir: string, base?: string): Promise<Build[] | null |
       current: b.gitCommitHash === head,
     })
   }
-  return latest.size ? [...latest.values()].sort((a, b) => a.platform.localeCompare(b.platform)) : null
+  return latest.size ? [...latest.values()] : null // byKind orders them
 }
 
 const hasFile = (path: string) => stat(path).then(() => true, () => false)
@@ -766,21 +823,36 @@ export default Plugin.define({
             </Show>
             <Show when={builds()}>
               {(list) => (
-                // One entry per platform, each opening its build page. A build
-                // of an older commit of the branch is marked "(old)".
-                <box flexDirection="row" gap={1} minWidth={0}>
-                  <text flexShrink={0} fg={theme.text.muted}>
-                    EAS
-                  </text>
-                  <For each={list()}>
-                    {(b) => (
-                      <box flexDirection="row" flexShrink={1} minWidth={0} onMouseUp={openURL(b.url)}>
-                        <text flexShrink={0} fg={disk(b.status)}>
-                          {"● "}
+                // A line per kind of build, then its builds, each opening its
+                // build page:
+                //   EAS production ● android ● ios ● s700
+                //       preview    ● s700
+                // Builds wrap rather than truncate. A build of an older commit
+                // of the branch is marked "(old)".
+                <box flexDirection="column" minWidth={0}>
+                  <For each={byKind(list())}>
+                    {(k, i) => (
+                      <box flexDirection="row" gap={1} minWidth={0}>
+                        <text wrapMode="none" flexShrink={0} fg={theme.text.muted}>
+                          {i() === 0 ? "EAS" : "   "}
                         </text>
-                        <text wrapMode="none" truncate flexShrink={1} minWidth={0} fg={b.current ? theme.text.base : theme.text.muted}>
-                          {`${b.platform} ${b.profile}${b.current ? "" : " (old)"}`}
+                        <text wrapMode="none" flexShrink={0} fg={theme.text.base}>
+                          {k.kind}
                         </text>
+                        <box flexDirection="row" flexWrap="wrap" columnGap={1} flexGrow={1} flexShrink={1} minWidth={0}>
+                          <For each={k.builds}>
+                            {(b) => (
+                              <box flexDirection="row" flexShrink={0} onMouseUp={openURL(b.url)}>
+                                <text flexShrink={0} fg={disk(b.status)}>
+                                  {"● "}
+                                </text>
+                                <text wrapMode="none" flexShrink={0} fg={b.current ? theme.text.base : theme.text.muted}>
+                                  {`${b.name}${b.current ? "" : " (old)"}`}
+                                </text>
+                              </box>
+                            )}
+                          </For>
+                        </box>
                       </box>
                     )}
                   </For>

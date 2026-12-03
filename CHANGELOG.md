@@ -189,6 +189,11 @@ Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Herdr pickers** (Go to…, agents, spaces) look like the neon sidebars:
   their font and dark background, a cyan bar and name on the selected row,
   and a cyan search field.
+- **OpenCode sidebar EAS builds**: a line per kind of build (production,
+  then preview, then the rest), the kind being the profile eas.json's
+  `extends` chain ends at, with its builds per platform and its variants
+  (`s700-preview` extends `preview` → `s700`). Builds of one platform with
+  several profiles each show, and wrap instead of being cut off.
 - **Claude Code git hook exceptions**: `block-dangerous-git.sh` blocks nothing
   in `~/code/leguin` and lets a plain, standalone `git push` through in
   `~/code/TypeTUI` (force pushes, deletes and chained commands stay blocked).
