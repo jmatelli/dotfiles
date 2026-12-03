@@ -47,6 +47,17 @@ function spaceColor(t, p) {
   return c.startsWith("#") ? c : (MARK[c] ?? t[c]);
 }
 
+// The neon sidebars' look (neon-agents, neon-spaces): their font, the deep
+// ink behind them, and cyan for focus. Pink is "needs you" in tokyo-neon, so
+// it stays for that and nothing else. Same as neon-space-picker.
+const NEON = { ink: "#0d0e16", cyan: "#2ee6ff", font: "FiraMono Nerd Font" };
+const neon = (t) => ({
+  ink: t.canvas ?? NEON.ink,
+  field: t.input ?? t.background,
+  ring: t.ring ?? NEON.cyan,
+  selected: t.selected ?? t.hover,
+});
+
 export default class Picker extends View {
   init(_props, cx) {
     this.filter = "";
@@ -137,6 +148,7 @@ export default class Picker extends View {
 
   render() {
     const t = theme();
+    const n = neon(t);
     const rows = this.rows();
     const pickable = rows.filter((r) => r.kind !== "head");
     // Opens on where you are.
@@ -191,8 +203,8 @@ export default class Picker extends View {
           .text_size(12)
           .text_color(t.dim)
           .cursor_pointer()
-          .when(r === sel, (el) => el.bg(t.hover).text_color(t.foreground))
-          .hover((s) => s.bg(t.hover).text_color(t.foreground))
+          .when(r === sel, (el) => el.bg(n.selected).text_color(n.ring))
+          .when(r !== sel, (el) => el.hover((s) => s.bg(t.hover).text_color(t.foreground)))
           .on_click((_e, cx) => this.go(r, cx))
           .child(`earlier: ${r.count} quiet space${r.count > 1 ? "s" : ""} ${this.showEarlier ? "▴" : "▾"}`);
       }
@@ -208,10 +220,13 @@ export default class Picker extends View {
           .items_center()
           .rounded(7)
           .gap(8)
-          .text_color(t.muted)
+          .text_color(on ? n.ring : t.muted)
           .cursor_pointer()
-          .when(on, (el) => el.bg(t.hover))
-          .hover((s) => s.bg(t.hover))
+          // Every row has the bar, clear unless selected, so nothing shifts.
+          .border_l(2)
+          .border_color(on ? n.ring : "#00000000")
+          .when(on, (el) => el.bg(n.selected))
+          .when(!on, (el) => el.hover((s) => s.bg(t.hover)))
           .on_click(() => this.go(r))
           .child(div().w(12).child("+"))
           .child(label);
@@ -224,16 +239,18 @@ export default class Picker extends View {
         .id(`pk-${r.ctx.id}`)
         .mx(4)
         .px(10)
-.h(32)
+        .h(32)
         .rounded(7)
         .gap(10)
         .items_center()
         .cursor_pointer()
-        .when(on, (el) => el.bg(t.hover))
-        .hover((s) => s.bg(t.hover))
+        .border_l(2)
+        .border_color(on ? n.ring : "#00000000")
+        .when(on, (el) => el.bg(n.selected))
+        .when(!on, (el) => el.hover((s) => s.bg(t.hover)))
         .on_click(() => this.go(r))
         .child(this.glyph(t, r.ctx.status))
-        .child(div().flex_1().truncate().text_color(t.foreground).when(here, (d) => d.font_semibold()).child(name))
+        .child(div().flex_1().truncate().text_color(on ? n.ring : t.foreground).when(here, (d) => d.font_semibold()).child(name))
         .when(r.ctx.status === "blocked", (el) => el.child(div().text_size(11).text_color(t.blocked).child("needs you")))
         .when(r.ctx.status === "done", (el) => el.child(div().text_size(11).text_color(t.done).child("finished")))
         .child(div().text_size(11).text_color(t.dim).child(who + (r.team ? `  +${r.team}` : "")));
@@ -246,8 +263,12 @@ export default class Picker extends View {
       .min_h(0)
       .p(18)
       .gap(10)
-      .bg(t.popover)
-      .text_size(13)
+      // Rounded like the frame Herdr draws around the overlay, so the ink
+      // doesn't square off its corners.
+      .rounded(6)
+      .bg(n.ink)
+      .font_family(NEON.font)
+      .text_size(12.5)
       .on_key_down((e, cx) => {
         const k = e.key;
         if (k === "escape") return this.close();
@@ -264,8 +285,8 @@ export default class Picker extends View {
       })
       .child(h_flex().items_center().child(div().flex_1().text_size(15).font_semibold().text_color(t.foreground).child("Go to…")).child(div().id("picker-esc").px(6).py(2).rounded(5).text_size(11).text_color(t.dim).cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click(() => this.close()).child("Esc")))
       .child(
-        h_flex().h(36).flex_none().px(10).gap(8).items_center().rounded(9).border_1().border_color(t.accent).bg(t.background)
-          .child(svg("mods/workspace-chrome/search.svg").size(15).text_color(t.dim))
+        h_flex().h(36).flex_none().px(10).gap(8).items_center().rounded(9).border_1().border_color(n.ring.length === 7 ? `${n.ring}99` : n.ring).bg(n.field)
+          .child(svg("mods/workspace-chrome/search.svg").size(15).text_color(n.ring))
           .child(Input.new(this.input).flex_1().h_full().text_size(12.8).text_color(t.foreground)),
       )
       .child(

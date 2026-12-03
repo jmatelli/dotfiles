@@ -50,6 +50,17 @@ function spaceColor(t, p) {
 // Row heights, so the list can keep the selected row in view.
 const H = { head: 29, agent: 32 };
 
+// The neon sidebars' look (neon-agents, neon-spaces): their font, the deep
+// ink behind them, and cyan for focus. Pink is "needs you" in tokyo-neon, so
+// it stays for that and nothing else. Same as neon-space-picker.
+const NEON = { ink: "#0d0e16", cyan: "#2ee6ff", font: "FiraMono Nerd Font" };
+const neon = (t) => ({
+  ink: t.canvas ?? NEON.ink,
+  field: t.input ?? t.background,
+  ring: t.ring ?? NEON.cyan,
+  selected: t.selected ?? t.hover,
+});
+
 export default class AgentPicker extends View {
   init(_props, cx) {
     this.filter = "";
@@ -113,6 +124,7 @@ export default class AgentPicker extends View {
 
   render() {
     const t = theme();
+    const n = neon(t);
     const rows = this.rows();
     const pickable = rows.filter((r) => r.kind === "agent");
     this.at = Math.max(0, Math.min(this.at, pickable.length - 1));
@@ -159,6 +171,7 @@ export default class AgentPicker extends View {
       const name = a.pane_name || clean(a.title) || a.program?.name || "agent";
       const status = a.status in ORDER ? a.status : "idle";
       const color = status === "idle" ? t.dim : t[status];
+      const on = r === sel;
       return h_flex()
         .id(`ib-${a.address}`)
         .mx(4)
@@ -169,11 +182,14 @@ export default class AgentPicker extends View {
         .gap(10)
         .items_center()
         .cursor_pointer()
-        .when(r === sel, (el) => el.bg(t.hover))
-        .hover((s) => s.bg(t.hover))
+        // Every row has the bar, clear unless selected, so nothing shifts.
+        .border_l(2)
+        .border_color(on ? n.ring : "#00000000")
+        .when(on, (el) => el.bg(n.selected))
+        .when(!on, (el) => el.hover((s) => s.bg(t.hover)))
         .on_click(() => this.go(a))
         .child(this.glyph(t, status))
-        .child(div().flex_1().truncate().text_color(status === "idle" ? t.muted ?? t.foreground : t.foreground).child(name))
+        .child(div().flex_1().truncate().text_color(on ? n.ring : status === "idle" ? t.muted ?? t.foreground : t.foreground).child(name))
         .child(div().text_size(11).text_color(t.dim).truncate().child(a.tab_name ?? ""))
         .child(div().w(64).flex_none().text_size(11).text_color(color).child(LABEL[status]));
     };
@@ -192,8 +208,12 @@ export default class AgentPicker extends View {
       .min_h(0)
       .p(18)
       .gap(10)
-      .bg(t.popover)
-      .text_size(13)
+      // Rounded like the frame Herdr draws around the overlay, so the ink
+      // doesn't square off its corners.
+      .rounded(6)
+      .bg(n.ink)
+      .font_family(NEON.font)
+      .text_size(12.5)
       .on_key_down((e, cx) => {
         const k = e.key;
         if (k === "escape") return this.close();
@@ -211,7 +231,8 @@ export default class AgentPicker extends View {
           .child(div().id("agent-picker-esc").px(6).py(2).rounded(5).text_size(11).text_color(t.dim).cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click(() => this.close()).child("Esc")),
       )
       .child(
-        h_flex().h(36).flex_none().px(10).gap(8).items_center().rounded(9).border_1().border_color(t.accent).bg(t.background)
+        h_flex().h(36).flex_none().px(10).gap(8).items_center().rounded(9).border_1().border_color(n.ring.length === 7 ? `${n.ring}99` : n.ring).bg(n.field)
+          .child(svg("mods/workspace-chrome/search.svg").size(15).text_color(n.ring))
           .child(Input.new(this.input).flex_1().h_full().text_size(12.8).text_color(t.foreground)),
       )
       .child(
