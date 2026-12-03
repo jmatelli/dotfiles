@@ -103,6 +103,18 @@ BASE = json.loads(r"""
       "type": "column",
       "children": [
         {
+          "id": "update",
+          "type": "block",
+          "content": {
+            "mod": "neon-update"
+          },
+          "size": {
+            "px": 28
+          },
+          "window_drag": true,
+          "hidden": true
+        },
+        {
           "id": "work-body",
           "type": "row",
           "children": [

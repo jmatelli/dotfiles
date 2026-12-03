@@ -16,6 +16,7 @@ import { h_flex } from "gpui-base";
 import { spaces, panes, run, openOverlay, exec, nextCommand, layout, shared, setShared } from "herdr";
 import { CHECK_MS, nextBackground, slotBackground } from "./backgrounds.js";
 import { goPane } from "./panes.js";
+import { syncUpdateBar } from "./update-bar.js";
 
 // When each space was last the shown one, in shared "space.focused"
 // (id -> ms): the space picker (neon-space-picker) lists them by it. This bar
@@ -86,7 +87,11 @@ export default class TmuxBar extends View {
     cx.spawn(async () => { await slotBackground(); });
     cx.timer.every(CHECK_MS, (cx) => cx.spawn(async () => { await slotBackground(); }));
     // Clock: tmux's status-interval is 5s; minutes only, so 10s is plenty.
-    cx.timer.every(10000, (cx) => cx.notify());
+    // Also shows or hides the "Herdr x.y.z is ready" bar above the panes
+    // (neon-update), whose own mod doesn't run while it's hidden.
+    const sync = () => { try { syncUpdateBar(); } catch (_) { /* keep the clock going */ } };
+    sync();
+    cx.timer.every(10000, (cx) => { sync(); cx.notify(); });
     // Commands from keys.json ("tmux-bar.<command>"), for actions Herdr has
     // no single command for.
     cx.spawn(async (cx) => {

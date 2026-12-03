@@ -23,6 +23,10 @@ Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   the repo's tracked files (app icons first, then favicons, then logos), in
   the spaces list, its rail and both pickers; spaces without one keep their
   number or initial. Local repos only.
+- **Herdr `neon-update`**: Herdr and herdr-core updates as a bar above the
+  panes ("Herdr 0.1.19 is ready", then Restart and What changed, or Update
+  and Open Updates for the core alone), easier to see than Herdr's own pill
+  in the corner. × hides it until something newer is ready.
 - **Herdr `neon-agent-picker`** (cmd+shift+i): a Go to… palette with every
   agent, grouped by space: spaces with a done agent first, then a blocked
   one, then a working one, then idle spaces (sidebar order among equals).
