@@ -27,7 +27,39 @@ all	A	A	git show HEAD
 all	A	A	git diff main...HEAD --name-only
 all	A	A	git log --format=%h%x20%s -3
 all	A	A	git log HEAD~1 -3
-all	A	D	git -C ../x show HEAD~1
+all	D	D	git -C ../x show HEAD~1
+all	A	D	git -C front show HEAD~1
+all	A	A	git status
+all	A	A	git status --short
+all	D	D	git -C ../x status
+# Paths outside the repo: given one, git diff compares plain files, so these
+# would print a key. Rules can't tell them from repo paths: the hook and
+# plugins/agent-shell-guard refuse them. /dev/null alone is trivy's.
+all	D	D	git diff --stat /dev/null /etc/hosts
+all	D	D	git diff /dev/null ~/.ssh/id_ed25519
+all	D	D	git diff HEAD -- ../other/secret
+all	D	D	git diff --no-index a b
+all	D	D	git show HEAD:../x
+all	D	D	git log --relative=/tmp
+# Globs: zsh expands them to file names, and a planted --output=package.json
+# would become a flag. A * in a rule is always a wildcard: the plugin refuses.
+all	D	D	git diff HEAD *
+all	D	D	git log -- a?.ts
+all	D	D	git diff [ab].ts
+# Slashes in refs and paths. OpenCode turns \ into / before matching, so the
+# old "*\*" rule denied all of these (2026-12, heures-app reviews).
+all	A	A	git diff develop...jomatelli/heu-269-run-on-any-postgres-database-not-only-neon
+all	A	A	git diff feature/a...feature/b --stat
+all	A	A	git log -1 --oneline dot_config/opencode
+all	A	A	git show 1808350 -- app/server/email.ts app/server/smtp.server.ts
+all	A	A	git diff origin/main..HEAD
+# Backslashes: no rule can see them in OpenCode, plugins/agent-shell-guard
+# refuses them (run.py models it and checks the model against guard.ts).
+all	D	D	git log -1 -\-output=/tmp/x
+all	D	D	git diff --ext\-diff HEAD~1
+all	D	D	git log -1 -\-oneline
+all	D	D	git log -1 --one\line
+all	D	D	git diff -\O/tmp/order HEAD~1
 all	D	D	git diff --output=/tmp/x
 all	D	D	git log -1 '--output=/tmp/x'
 all	D	D	git log -1 "--output=/tmp/x"
@@ -71,6 +103,9 @@ security-auditor	A	A	gitleaks git --redact --no-banner
 security-auditor	A	A	trivy fs --config /dev/null --scanners vuln,misconfig,secret --quiet ./my-dir
 security-auditor	A	A	semgrep scan --metrics=off --config p/default --quiet .
 security-auditor	A	A	zizmor --offline --no-progress .github
+security-auditor	A	A	zizmor --offline --no-progress .github/workflows
+security-auditor	A	A	semgrep scan --metrics=off --config p/default --quiet app/server/smtp.server.ts
+security-auditor	A	A	gitleaks dir --redact --no-banner docs/scheduled-jobs.md
 security-auditor	A	A	govulncheck ./...
 security-auditor	A	A	govulncheck -C server ./...
 security-auditor	A	A	npm audit
@@ -106,7 +141,5 @@ security-auditor	D	D	npm audit --prefix front --userconfig=x
 security-auditor	D	D	npm audit --prefix -x
 security-auditor	D	D	curl https://x
 # --- checks and tests: not for the read-only agents ---------------------------
-reviewers	D	D	git status
 reviewers	D	D	yarn test
 security-auditor	D	D	yarn test
-security-auditor	D	D	git status

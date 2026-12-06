@@ -22,10 +22,19 @@ permissions:
   - action: shell
     resource: "git show *"
     effect: allow
+  - action: shell
+    resource: "git status *"
+    effect: allow
   # Minus flags that write files or run programs, and anything zsh would
-  # expand into something else (as in security-auditor.md.tmpl).
+  # expand into something else (as in security-auditor.md.tmpl). Backslashes:
+  # see plugins/agent-shell-guard.
   - action: shell
     resource: "*--output*"
+    effect: deny
+  # Backstop if plugins/agent-shell-guard isn't loaded: -\-flag (zsh runs
+  # it as --flag) reaches the rules as -/-flag. Partial: --out\put isn't.
+  - action: shell
+    resource: "*-/-*"
     effect: deny
   - action: shell
     resource: "*--ext-diff*"
@@ -74,9 +83,6 @@ permissions:
     effect: deny
   - action: shell
     resource: "*(*"
-    effect: deny
-  - action: shell
-    resource: "*\\*"
     effect: deny
   - action: shell
     resource: "*\t*"

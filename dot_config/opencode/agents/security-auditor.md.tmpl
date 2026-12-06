@@ -30,9 +30,10 @@ permissions:
   - action: grep
     resource: "*"
     effect: allow
-  # git diff / log / show, minus flags that write files or run programs, and
-  # minus git's global options (-c diff.external=…, --git-dir…). No git -C:
-  # a glob can't keep it to one word; cd dir && git log works instead.
+  # git diff / log / show / status, minus flags that write files or run
+  # programs, and minus git's global options (-c diff.external=…,
+  # --git-dir…). No git -C: a glob can't keep it to one word; cd dir && git
+  # log works instead.
   - action: shell
     resource: "git diff *"
     effect: allow
@@ -43,7 +44,15 @@ permissions:
     resource: "git show *"
     effect: allow
   - action: shell
+    resource: "git status *"
+    effect: allow
+  - action: shell
     resource: "*--output*"
+    effect: deny
+  # Backstop if plugins/agent-shell-guard isn't loaded: -\-flag (zsh runs
+  # it as --flag) reaches the rules as -/-flag. Partial: --out\put isn't.
+  - action: shell
+    resource: "*-/-*"
     effect: deny
   - action: shell
     resource: "*--ext-diff*"
@@ -178,8 +187,10 @@ permissions:
     effect: deny
   # For every command: no redirects, and nothing zsh would expand into
   # something else (quotes, $, braces, parentheses for =(…) and *(e:…:),
-  # backslashes, tabs). OpenCode checks each subcommand of a compound
-  # command separately, so chaining is covered.
+  # tabs). OpenCode checks each subcommand of a compound command separately,
+  # so chaining is covered. Backslashes can't be a rule here: OpenCode turns
+  # \ into / in both the command and the pattern before matching, so "*\\*"
+  # denied every path. plugins/agent-shell-guard refuses them instead.
   - action: shell
     resource: "*>*"
     effect: deny
@@ -203,9 +214,6 @@ permissions:
     effect: deny
   - action: shell
     resource: "*(*"
-    effect: deny
-  - action: shell
-    resource: "*\\*"
     effect: deny
   - action: shell
     resource: "*\t*"

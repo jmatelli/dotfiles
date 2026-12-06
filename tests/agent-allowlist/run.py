@@ -6,7 +6,10 @@ PROJECT_STACK_CASES.
 For each case: runs the Claude Code hook (in the mode the agent's file passes
 it), and matches the command against the agent's OpenCode permission rules the
 way OpenCode does (ordered rules, last match wins, `*` any characters, `?` one,
-a pattern ending in " *" also matches the bare command). Also checks that each
+a pattern ending in " *" also matches the bare command, \\ turned into / on
+both sides), plus plugins/agent-shell-guard, which refuses backslashes for the
+read-only agents (modelled here, and the model checked against guard.ts run in
+node, so node 22.18+ is needed for its type stripping). Also checks that each
 agent file still wires the hook / starts its rules with a deny (an allow for
 the qa-tester), and that the hook blocks malformed input. For edits: the read-only
 agents can't edit at all, and the qa-tester's Edit|Write hook and OpenCode
@@ -113,6 +116,13 @@ GROUPS = {
     "all": AGENTS,
 }
 ESCAPES = {"<NL>": "\n", "<CR>": "\r", "<VT>": "\v", "<FF>": "\f"}
+GUARD = ROOT / "dot_config/opencode/plugins/agent-shell-guard/guard.ts"
+GUARD_COMMANDS = ["git diff", "git log -1 -\\-output=/tmp/x", "git diff feature/a...feature/b",
+                  "grep -E a\\|b x", "\\", "git show HEAD -- a/b.ts", "git diff HEAD *", "git log -- a?.ts",
+                  "git diff [ab].ts", "git diff /dev/null /etc/hosts", "git diff /dev/null ~/.ssh/id",
+                  "git diff -- ../x", "git show HEAD:../x", "git diff --no-index a b",
+                  "git log --relative=/tmp", "trivy fs --config /dev/null --quiet .", "git diff HEAD~1..HEAD",
+                  "git diff a...b", "govulncheck ./...", "git log --format=%h%x20%s -3", "x\ty"]
 BLOCKED = "BLOCKED by agent-shell-allowlist"
 RULE = re.compile(
     r'- action: "?([\w*-]+)"?\n\s+resource: "((?:[^"\\]|\\.)*)"\n\s+effect: (\w+)'
@@ -164,10 +174,66 @@ def opencode_rules(agent):
 
 
 def glob(pattern, command):
+    # Like OpenCode 2.x: every \ becomes / in both strings first, so no rule
+    # can match a backslash (and "*\*" would mean "*/*": any path).
+    pattern, command = pattern.replace("\\", "/"), command.replace("\\", "/")
     rx = "".join(".*" if c == "*" else "." if c == "?" else re.escape(c) for c in pattern)
     if re.fullmatch(rx, command, re.S):
         return True
     return pattern.endswith(" *") and command == pattern[:-2]
+
+
+def _outside(word):
+    if word == "--no-index":
+        return True
+    return any((p.startswith("/") and p != "/dev/null") or p.startswith("~")
+               or ".." in re.split(r"[/:]", p) for p in word.split("="))
+
+
+def blocks(command):
+    """What plugins/agent-shell-guard refuses for a guarded agent:
+    backslashes, globs, paths outside the repo."""
+    return ("\\" in command or bool(re.search(r"[*?[]", command))
+            or any(_outside(w) for w in re.split(r"\s+", command)))
+
+
+def guarded(agent, command):
+    """plugins/agent-shell-guard turns a read-only agent's allow or ask on
+    such a shell command into deny. check_guard() holds this model to
+    guard.ts itself."""
+    return agent in AGENTS and blocks(command)
+
+
+def check_guard():
+    """Runs guard.ts in node on GUARD_CASES and compares with guarded()."""
+    src = GUARD.read_text()
+    listed = re.search(r"export const AGENTS[^=]*= \[(.*?)\]", src, re.S)
+    if not listed or re.findall(r'"([\w-]+)"', listed.group(1)) != AGENTS:
+        fail(f"{GUARD.name}: AGENTS isn't {AGENTS}")
+    cases = [(agent, action, command) for agent in AGENTS + ["build", "qa-tester", None]
+             for action in ("shell", "read") for command in GUARD_COMMANDS]
+    script = ("import { blocked } from " + json.dumps(GUARD.as_uri()) + ";"
+              "const cases = JSON.parse(process.argv[1]);"
+              "console.log(JSON.stringify(cases.map(([a, act, c]) => blocked(a ?? undefined, act, [c]) !== undefined)))")
+    try:
+        r = subprocess.run(["node", "--input-type=module", "-e", script, json.dumps(cases)],
+                           capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        fail(f"couldn't run {GUARD.name} in node: {e}")
+        return 0
+    try:
+        got = json.loads(r.stdout)
+    except ValueError:
+        fail(f"{GUARD.name} in node (exit {r.returncode}): {r.stderr.strip()[:300]}")
+        return 0
+    for (agent, action, command), blocked in zip(cases, got):
+        # An unknown agent (None) is guarded too.
+        want = action == "shell" and (agent is None or agent in AGENTS) and blocks(command)
+        if blocked != want:
+            fail(f"{GUARD.name}: agent {agent} {action} {command!r}: want blocked={want} got {blocked}")
+        if agent is not None and action == "shell" and blocked != guarded(agent, command):
+            fail(f"run.py guarded() disagrees with {GUARD.name} for {agent} {command!r}")
+    return len(cases)
 
 
 def opencode(rules, command):
@@ -814,7 +880,7 @@ def main():
     qa_fm = frontmatter(OPENCODE / "qa-tester.md.tmpl")
     qa_edit = [(json.loads(f'"{res}"'), e) for a, res, e in RULE.findall(qa_fm) if a in ("edit", "*")]
     count = (check_edits({a: edit for a, (_, edit) in parsed.items()}, qa_edit) + check_mcp()
-             + check_qa() + check_project_stack())
+             + check_qa() + check_project_stack() + check_guard())
 
     text = (Path(__file__).parent / "cases.tsv").read_bytes().decode("utf-8")
     for n, line in enumerate(text.split("\n"), 1):
@@ -836,6 +902,8 @@ def main():
                     fail(f"cases.tsv:{n} hook {agent}: want {want_hook} got {got}: {command!r}")
             if want_oc != "-":
                 got = opencode(rules[agent], command)
+                if got != "D" and guarded(agent, command):
+                    got = "D"
                 if got != want_oc:
                     fail(f"cases.tsv:{n} opencode {agent}: want {want_oc} got {got}: {command!r}")
 

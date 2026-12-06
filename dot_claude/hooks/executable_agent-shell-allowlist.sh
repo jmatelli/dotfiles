@@ -7,7 +7,7 @@
 # rules do for the same agents (dot_config/opencode/agents/).
 #
 # Usage: agent-shell-allowlist.sh <git|security>
-#   git       git diff / log / show only
+#   git       git diff / log / show / status only
 #   security  those, plus the scanners in their fixed forms (see SCANNERS)
 # (The qa-tester, which runs on its own, has agent-qa-guard.sh instead.)
 #
@@ -45,13 +45,28 @@ read -r -a WORDS <<<"$COMMAND"
 for w in "${WORDS[@]}"; do
   case "$w" in
     =*) block "a word starting with = expands in zsh" ;;
+    --no-index) block "--no-index reads files outside the repo" ;;
   esac
+  # Paths outside the repo, as a word or a --flag= value: given one, git diff
+  # compares plain files (git diff /dev/null ~/.ssh/key prints the key).
+  # /dev/null alone stays, for trivy's fixed --config /dev/null.
+  IFS='=' read -r -a PARTS <<<"$w"
+  for p in ${PARTS[@]+"${PARTS[@]}"}; do
+    case "$p" in
+      /dev/null) ;;
+      /* | ~*) block "paths must stay inside the repo (got $p): use repo-relative paths, and Read for files" ;;
+    esac
+    q=${p//:/\/}
+    case "/$q/" in
+      */../*) block "paths must stay inside the repo (got $p): no .. components" ;;
+    esac
+  done
 done
 
-# git diff / log / show, optionally with -C <dir>. Flags are allowed, except
+# git diff / log / show / status, optionally with -C <dir>. Flags are allowed, except
 # those that write files, run external diff or textconv programs, or read
 # an order file.
-if [[ "$COMMAND" =~ ^git(\ -C\ [^\ ]+)?\ (diff|log|show)(\ |$) ]]; then
+if [[ "$COMMAND" =~ ^git(\ -C\ [^\ ]+)?\ (diff|log|show|status)(\ |$) ]]; then
   for w in "${WORDS[@]}"; do
     case "$w" in
       --output | --output=* | --ext-diff | --textconv | -O*)
@@ -61,7 +76,7 @@ if [[ "$COMMAND" =~ ^git(\ -C\ [^\ ]+)?\ (diff|log|show)(\ |$) ]]; then
   exit 0
 fi
 
-[ "$MODE" = security ] || block "'$COMMAND' is not on the allowlist (git diff/log/show only)"
+[ "$MODE" = security ] || block "'$COMMAND' is not on the allowlist (git diff/log/show/status only)"
 
 # Scanners: the fixed prefix, then only plain paths (nothing starting with -),
 # so no flag can write a report, load config, change the output or reach the
