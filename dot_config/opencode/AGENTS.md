@@ -1,3 +1,9 @@
+# Explaining Commands
+
+The user approves shell commands from a permission prompt that shows only the raw command. Right before any command that may prompt (anything that changes state: writes, deletes, installs, git commit/push/branch/stash, network calls), write one plain sentence in the message saying what it does and why. Keep it in the same message as the tool call, so it shows above the prompt.
+
+---
+
 # Pre-commit Checks
 
 Before committing, run the relevant checks depending on which folders have changes.
