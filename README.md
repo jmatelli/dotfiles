@@ -152,7 +152,8 @@ committed), which the shell loads when it exists.
 | Variable | Used by | Where to get it |
 | --- | --- | --- |
 | `GITHUB_PERSONAL_ACCESS_TOKEN` | the GitHub MCP server of work repos (yaarz's `.mcp.json`), work account | github.com → Settings → Developer settings → Personal access tokens |
-| `GITHUB_PERSONAL_ACCESS_TOKEN_JMATELLI` | the GitHub MCP server of personal repos (heures-app, leguin), personal account | the same, signed in as the personal account |
+| `GITHUB_PERSONAL_ACCESS_TOKEN_JMATELLI` | the GitHub MCP server of personal repos (leguin), personal account | the same, signed in as the personal account |
+| `GITHUB_PERSONAL_ACCESS_TOKEN_HEURES` | the GitHub MCP server of the Heures-co organization's repos (heures-app), personal account | the same, signed in as the personal account, with Heures-co as the token's resource owner |
 | `ANTHROPIC_API_KEY` | Claude Code without a logged-in account (optional: step 3 comes first) | console.anthropic.com → API keys |
 | `LINEAR_API_KEY` | OpenCode's sidebar (the branch's Linear issue), work workspace | Linear settings → personal API keys |
 | `LINEAR_API_KEY_HEURES` | the same, in `~/code/heures-app` (personal Heures workspace) | Linear settings → personal API keys, in Heures |
