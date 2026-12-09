@@ -404,7 +404,7 @@ def check_mcp():
                         ("figma_use_figma", "D"), ("expo_appstore_delete_review_response", "D"),
                         ("posthog-heures_query_run", "D"), ("netlify_deploy", "D"),
                         ("context7_query-docs", "D"), ("sequential-thinking_sequentialthinking", "D"),
-                        ("generate_image", "D"),
+                        ("generate_image", "D"), ("metro-mcp_get_logs", "A"), ("metro_get_logs", "A"),
                         ("webfetch", "A"), ("websearch", "A"), ("subagent", "A"), ("external_directory", "A"),
                         ("glob", "A"), ("grep", "A"),
                         ("execute", "D"), ("opencode_worktree_create", "D"),
@@ -432,7 +432,7 @@ def check_mcp():
         r = subprocess.run(["/bin/bash", str(TOOL_HOOK)], input=stdin, capture_output=True, text=True)
         if outcome(r, "BLOCKED by agent-tool-allowlist") != "D":
             fail(f"tool hook should block malformed input {stdin!r}")
-    return len(QA_MCP) + 25 + 5 + len(TOOL_CASES) + 5
+    return len(QA_MCP) + 27 + 5 + len(TOOL_CASES) + 5
 
 
 # The qa-tester runs on its own: A (allowed, no prompt) or D (denied), for

@@ -20,7 +20,7 @@ A refused action comes back as blocked: don't retry it in another form; carry on
 **Other tools**: all of them, the project's MCP servers (issue tracker, email inbox, database…), web fetch and search included. For reading, searching and discovering files, use the Read, Grep and Glob tools.
 {{- else -}}
 **Shell**: any form works (quotes, pipes, `&&`, redirects, `VAR=value` prefixes), within the list above. Use the shell tool's working directory for subprojects (`front/`, `server/`) rather than `cd`.
-**MCP tools**: Playwright, Chrome DevTools and Maestro, and the issue tracker, email inbox and database servers (Linear, Resend, Neon) are listed as tools: call them directly (there is no Code Mode `search`); other MCP servers aren't available to you. For reading, searching and discovering files, use the read, grep and glob tools.
+**MCP tools**: Playwright, Chrome DevTools, Maestro and the project's Metro server (metro-mcp), and the issue tracker, email inbox and database servers (Linear, Resend, Neon) are listed as tools when they're installed: call them directly (there is no Code Mode `search`); other MCP servers aren't available to you. For reading, searching and discovering files, use the read, grep and glob tools.
 {{- end }}
 
 Hands-on QA often needs more than the test commands: start the app or its database (`docker compose up`, `pnpm dev` in the background with its log in a file), run migrations and seeds against a **local** database, install a missing dependency, `curl` an endpoint, write a repro script. Do it. Keep to local and dev environments: never point a command, a migration or a database tool at production or at a database you didn't start, and when you're unsure which one a URL or MCP server reaches, ask the caller in the report instead. Stop what you started (dev servers, containers) before you finish, unless the caller wants it left running.
@@ -63,7 +63,7 @@ Never weaken an existing test, delete one, or update a snapshot (`-u`, `--update
 ### 5. Exercise the app (when it's running)
 If the caller gives a URL, or a simulator/emulator with the app is available, test the changed flows end to end:
 - Web: use the Playwright or Chrome DevTools tools. Walk the happy path, then the edge cases and error paths from step 3. Check the console for errors and the network panel for failed or unexpected requests. Try narrow (mobile) and wide viewports, and keyboard-only navigation for forms and dialogs.
-- Mobile: use the Maestro tools (or `maestro test` with a flow under `.maestro/`).
+- Mobile: use the Maestro tools (or `maestro test` with a flow under `.maestro/`) to drive the app, and the Metro MCP tools when the project has them (metro-mcp, connected to the running React Native app through Metro) to check its console logs, errors and network requests behind the screen.
 
 If the app isn't running, start it locally (see Tool usage). Don't enter real credentials, pay, send real email, or touch production data: stick to local and staging environments with test accounts the caller gives you or the seed creates. If the app can't run here, skip this step and list the manual checks the caller should do.
 

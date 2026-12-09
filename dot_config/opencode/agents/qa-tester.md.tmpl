@@ -184,7 +184,8 @@ permissions:
     effect: allow
   # MCP servers QA needs: the issue tracker, inbox and database (any server
   # named linear…, resend… or neon…, like heures-app's linear-heures), and
-  # the browser and mobile ones.
+  # the browser and mobile ones (metro… is a project's React Native Metro
+  # server, like yaarz's metro-mcp).
   - action: "linear*_*"
     resource: "*"
     effect: allow
@@ -204,6 +205,9 @@ permissions:
     resource: "*"
     effect: allow
   - action: "maestro_*"
+    resource: "*"
+    effect: allow
+  - action: "metro*_*"
     resource: "*"
     effect: allow
   # Shell: everything, but the denies below. OpenCode checks each part of a
